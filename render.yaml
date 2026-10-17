@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: shipfinder-relay
+    env: python
+    region: ohio
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py
+    envVars:
+      - key: AISSTREAM_API_KEY
+        value: REMOVED
+      - key: PYTHONUNBUFFERED
+        value: "1"
