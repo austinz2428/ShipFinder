@@ -47,26 +47,37 @@ export default function LiveFleetSidebar({
 }) {
   const [filterQuery, setFilterQuery] = useState('');
   const [selectedType, setSelectedType] = useState('ALL');
+  const [glMode, setGlMode] = useState('ALL'); // 'ALL' | 'TOP20'
+
+  const getUpdatedMs = (v) => {
+    if (!v) return 0;
+    if (v.last_updated_ts) return v.last_updated_ts;
+    if (v.last_updated) return v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000;
+    return 0;
+  };
 
   const isGreatLakes = (v) => {
     if (v.is_great_lakes || v.strait === 'Great Lakes' || v.lake) return true;
     const lat = v.lat;
     const lon = v.lon;
-    return (
-      typeof lat === 'number' &&
-      typeof lon === 'number' &&
-      lat >= 41.0 &&
-      lat <= 49.0 &&
-      lon >= -92.5 &&
-      lon <= -76.0
-    );
+    if (typeof lat !== 'number' || typeof lon !== 'number') return false;
+    const inBasin = lat >= 41.0 && lat <= 49.5 && lon >= -93.0 && lon <= -76.0;
+    const inSeaway = lat >= 44.5 && lat <= 48.5 && lon > -76.0 && lon <= -69.8;
+    return inBasin || inSeaway;
   };
 
   let processedVessels = vessels;
   if (selectedType === 'GREAT_LAKES') {
-    processedVessels = [...vessels]
-      .filter(isGreatLakes)
-      .sort((a, b) => (b.length || 0) - (a.length || 0));
+    const glList = vessels.filter(isGreatLakes);
+    if (glMode === 'TOP20') {
+      processedVessels = [...glList].sort((a, b) => (b.length || 0) - (a.length || 0));
+    } else {
+      processedVessels = [...glList].sort((a, b) => {
+        const dt = getUpdatedMs(b) - getUpdatedMs(a);
+        if (Math.abs(dt) > 60000) return dt;
+        return (b.length || 0) - (a.length || 0);
+      });
+    }
   } else if (selectedType !== 'ALL') {
     processedVessels = vessels.filter((v) => {
       const t = (v.type || '').toLowerCase();
@@ -87,11 +98,14 @@ export default function LiveFleetSidebar({
       String(v.mmsi).includes(q) ||
       String(v.imo || '').includes(q) ||
       v.type?.toLowerCase().includes(q) ||
-      v.lake?.toLowerCase().includes(q)
+      v.lake?.toLowerCase().includes(q) ||
+      v.destination?.toLowerCase().includes(q)
     );
   });
 
-  const displayLimit = selectedType === 'GREAT_LAKES' ? 20 : (filterQuery ? 350 : 200);
+  const displayLimit = selectedType === 'GREAT_LAKES'
+    ? (glMode === 'TOP20' ? 20 : 500)
+    : (filterQuery ? 350 : 200);
   const displayVessels = filteredVessels.slice(0, displayLimit);
 
   if (isCollapsed) {
@@ -163,9 +177,9 @@ export default function LiveFleetSidebar({
                 ? 'bg-amber-600 text-white shadow-sm'
                 : 'bg-amber-100/90 text-amber-900 border border-amber-300 hover:bg-amber-200'
             }`}
-            title="Top 20 Largest Great Lakes Freighters"
+            title="All Great Lakes & St. Lawrence Seaway Vessels"
           >
-            <span>⚓ TOP 20 GREAT LAKES</span>
+            <span>⚓ GREAT LAKES</span>
           </button>
           {['CARGO', 'TANKER', 'TUG', 'YACHT', 'FISHING'].map((type) => (
             <button
@@ -184,9 +198,26 @@ export default function LiveFleetSidebar({
 
         {/* Informational Sub-banner for Great Lakes Mode */}
         {selectedType === 'GREAT_LAKES' && (
-          <div className="bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1 text-[9px] text-amber-900 flex items-center justify-between font-mono">
-            <span className="font-bold">TOP 20 GREAT LAKES SUPER-CARRIERS</span>
-            <span className="text-[8px] text-amber-700">SORTED BY LENGTH (FT)</span>
+          <div className="bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1 text-[9px] text-amber-900 flex items-center justify-between gap-1 font-mono">
+            <span className="font-bold truncate">GREAT LAKES ({filteredVessels.length})</span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={() => setGlMode('ALL')}
+                className={`px-1.5 py-0.5 rounded text-[8px] font-bold transition-colors ${
+                  glMode === 'ALL' ? 'bg-amber-700 text-white' : 'bg-amber-200/70 text-amber-900 hover:bg-amber-300/70'
+                }`}
+              >
+                ALL SHIPS
+              </button>
+              <button
+                onClick={() => setGlMode('TOP20')}
+                className={`px-1.5 py-0.5 rounded text-[8px] font-bold transition-colors ${
+                  glMode === 'TOP20' ? 'bg-amber-700 text-white' : 'bg-amber-200/70 text-amber-900 hover:bg-amber-300/70'
+                }`}
+              >
+                TOP 20 LAKERS
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -200,6 +231,7 @@ export default function LiveFleetSidebar({
           const lengthFt = Math.round((v.length || 0) * 3.28084);
           const widthFt = Math.round((v.width || 0) * 3.28084);
           const pingStr = getPingAgeString(v);
+          const showRank = selectedType === 'GREAT_LAKES' && glMode === 'TOP20';
 
           return (
             <div
@@ -213,7 +245,7 @@ export default function LiveFleetSidebar({
             >
               <div className="flex items-center gap-2 overflow-hidden">
                 {/* Great Lakes Rank Badge or Vessel Dot */}
-                {selectedType === 'GREAT_LAKES' ? (
+                {showRank ? (
                   <span className="w-5 h-5 rounded bg-amber-500/20 text-amber-900 border border-amber-500/30 text-[9px] font-bold flex items-center justify-center flex-shrink-0">
                     #{idx + 1}
                   </span>
@@ -229,7 +261,7 @@ export default function LiveFleetSidebar({
                     {v.name}
                   </span>
                   <div className="flex items-center gap-1.5 text-[9px] text-tactical-dim">
-                    {selectedType === 'GREAT_LAKES' ? (
+                    {showRank ? (
                       <>
                         <span className="font-semibold text-amber-800">{lengthFt.toLocaleString()} FT</span>
                         <span>·</span>

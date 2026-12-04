@@ -136,6 +136,52 @@ class AISClientService {
     }, 60000);
   }
 
+  _resolveTimestampMs(v, fallbackNow) {
+    let ts = v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : null;
+    if (!ts && v.time_utc) {
+      try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
+    }
+    return ts || fallbackNow;
+  }
+
+  _upsertVessels(list, mergeExisting = false, pruneStaleWhenFresh = false) {
+    if (!Array.isArray(list) || list.length === 0) return 0;
+    const now = Date.now();
+    const maxAgeMs = 7 * 86400 * 1000;
+    let items = list;
+
+    if (pruneStaleWhenFresh) {
+      const freshCount = list.reduce((acc, v) => {
+        if (!v || !v.mmsi) return acc;
+        const ts = this._resolveTimestampMs(v, now);
+        return acc + (now - ts <= maxAgeMs ? 1 : 0);
+      }, 0);
+      if (freshCount >= 2000) {
+        items = list.filter(v => {
+          if (!v || !v.mmsi) return false;
+          if (v.is_great_lakes || v.protected || v.rank) return true;
+          return (now - this._resolveTimestampMs(v, now)) <= maxAgeMs;
+        });
+      }
+    }
+
+    let count = 0;
+    items.forEach(v => {
+      if (v && v.mmsi) {
+        const ts = this._resolveTimestampMs(v, now);
+        if (mergeExisting) {
+          const existing = this.vessels.get(v.mmsi);
+          this.vessels.set(v.mmsi, { ...(existing || {}), ...v, last_updated_ts: ts });
+        } else {
+          v.last_updated_ts = ts;
+          this.vessels.set(v.mmsi, v);
+        }
+        count++;
+      }
+    });
+    return count;
+  }
+
   async fetchInitialSnapshot() {
     // 1. Prioritize fast static CDN snapshot on GitHub Pages (<400ms) so fleet renders instantly
     // even if the cloud relay on Render is waking up from free-tier sleep.
@@ -159,18 +205,8 @@ class AISClientService {
           const data = await res.json();
           const list = Array.isArray(data) ? data : (data.vessels || []);
           if (list.length > 0) {
-            console.log(`[AISClient] Loaded ${list.length.toLocaleString()} vessels from ${url}`);
-            const now = Date.now();
-            list.forEach(v => {
-              if (v && v.mmsi) {
-                let ts = v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : null;
-                if (!ts && v.time_utc) {
-                  try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
-                }
-                v.last_updated_ts = ts || now;
-                this.vessels.set(v.mmsi, v);
-              }
-            });
+            const added = this._upsertVessels(list, false, true);
+            console.log(`[AISClient] Loaded ${added.toLocaleString()} vessels from ${url}`);
             if (data.last_updated) {
               this.lastSyncTime = data.last_updated;
             }
@@ -187,6 +223,27 @@ class AISClientService {
     }
   }
 
+  async fetchGreatLakesFromRelay(targetUrl) {
+    if (!targetUrl) return;
+    try {
+      const httpBase = targetUrl.replace(/^wss?:\/\//i, (m) => m.toLowerCase().startsWith('wss') ? 'https://' : 'http://').replace(/\/ws\/?$/i, '').replace(/\/+$/, '');
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+      const res = await fetch(`${httpBase}/api/great-lakes?_t=${Date.now()}`, { signal: controller ? controller.signal : undefined });
+      if (timeoutId) clearTimeout(timeoutId);
+      if (res.ok) {
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : (data.vessels || []);
+        if (list.length > 0) {
+          const added = this._upsertVessels(list, true, false);
+          console.log(`[AISClient] Synced ${added} Great Lakes & Seaway vessels from relay`);
+          this.hasPendingUpdates = true;
+          this.scheduleBatchNotify();
+        }
+      }
+    } catch (e) {}
+  }
+
   async pollVessels() {
     try {
       const res = await fetch(`./vessels.json?_t=${Date.now()}`);
@@ -194,17 +251,7 @@ class AISClientService {
         const data = await res.json();
         const list = Array.isArray(data) ? data : (data.vessels || []);
         if (list.length > 0) {
-          const now = Date.now();
-          list.forEach(v => {
-            if (v && v.mmsi) {
-              const existing = this.vessels.get(v.mmsi);
-              let ts = v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : null;
-              if (!ts && v.time_utc) {
-                try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
-              }
-              this.vessels.set(v.mmsi, { ...(existing || {}), ...v, last_updated_ts: ts || now });
-            }
-          });
+          this._upsertVessels(list, true, true);
           if (data.last_updated) {
             this.lastSyncTime = data.last_updated;
           }
@@ -389,6 +436,9 @@ class AISClientService {
         this.hasPendingUpdates = true;
         this.scheduleBatchNotify();
 
+        // Sync complete Great Lakes & St. Lawrence Seaway fleet immediately
+        this.fetchGreatLakesFromRelay(targetUrl);
+
         // Start ping/pong latency monitor
         if (this.pingInterval) clearInterval(this.pingInterval);
         this.pingInterval = setInterval(() => {
@@ -413,17 +463,7 @@ class AISClientService {
           }
 
           if (msg.type === 'SNAPSHOT' && Array.isArray(msg.vessels)) {
-            const now = Date.now();
-            msg.vessels.forEach(v => {
-              if (v && v.mmsi) {
-                let ts = v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : null;
-                if (!ts && v.time_utc) {
-                  try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
-                }
-                v.last_updated_ts = ts || now;
-                this.vessels.set(v.mmsi, v);
-              }
-            });
+            this._upsertVessels(msg.vessels, true, false);
             if (msg.alerts && Array.isArray(msg.alerts) && msg.alerts.length > 0) {
               this.alerts = msg.alerts;
             } else {
@@ -432,17 +472,7 @@ class AISClientService {
             this.hasPendingUpdates = true;
             this.scheduleBatchNotify();
           } else if (msg.type === 'VESSEL_BATCH' && Array.isArray(msg.vessels)) {
-            const now = Date.now();
-            msg.vessels.forEach(v => {
-              if (v && v.mmsi) {
-                const existing = this.vessels.get(v.mmsi);
-                let ts = v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : null;
-                if (!ts && v.time_utc) {
-                  try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
-                }
-                this.vessels.set(v.mmsi, { ...(existing || {}), ...v, last_updated_ts: ts || now });
-              }
-            });
+            this._upsertVessels(msg.vessels, true, false);
             this.detectFleetAlerts();
             this.hasPendingUpdates = true;
             this.scheduleBatchNotify();
