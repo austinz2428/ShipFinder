@@ -24,7 +24,7 @@ class AISClientService {
     this.relayUrl = this.getSavedRelayUrl();
     this.pingStartTime = 0;
     this.currentViewport = null;
-    this.viewportFetchAbort = null;
+    this._lastSentViewportKey = null;
 
     // Initialize with baseline vessels
     INITIAL_VESSELS.forEach(v => {
@@ -173,12 +173,7 @@ class AISClientService {
         const ts = this._resolveTimestampMs(v, now);
         if (mergeExisting) {
           const existing = this.vessels.get(v.mmsi);
-          const mergedTrack = (Array.isArray(v.track) && v.track.length > (existing?.track?.length || 0))
-            ? v.track
-            : (existing?.track || v.track);
-          const mergedObj = { ...(existing || {}), ...v, last_updated_ts: ts };
-          if (mergedTrack !== undefined) mergedObj.track = mergedTrack;
-          this.vessels.set(v.mmsi, mergedObj);
+          this.vessels.set(v.mmsi, { ...(existing || {}), ...v, last_updated_ts: ts });
         } else {
           v.last_updated_ts = ts;
           this.vessels.set(v.mmsi, v);
@@ -195,7 +190,8 @@ class AISClientService {
     const sources = ['./vessels.json', './fleet_snapshot.json'];
 
     if (this.relayUrl) {
-      sources.push(`${this._getHttpBase(this.relayUrl)}/api/vessels`);
+      const httpBase = this.relayUrl.replace(/^wss?:\/\//i, (m) => m.toLowerCase().startsWith('wss') ? 'https://' : 'http://').replace(/\/ws\/?$/i, '');
+      sources.push(`${httpBase}/api/vessels`);
     } else if (this.isLocalHost()) {
       sources.push(`http://${window.location.hostname || 'localhost'}:8080/api/vessels`);
     }
@@ -229,18 +225,10 @@ class AISClientService {
     }
   }
 
-  _getHttpBase(targetUrl = this.relayUrl) {
-    if (!targetUrl) return '';
-    return targetUrl
-      .replace(/^wss?:\/\//i, (m) => (m.toLowerCase().startsWith('wss') ? 'https://' : 'http://'))
-      .replace(/\/ws\/?$/i, '')
-      .replace(/\/+$/, '');
-  }
-
   async fetchGreatLakesFromRelay(targetUrl) {
-    const httpBase = this._getHttpBase(targetUrl);
-    if (!httpBase) return;
+    if (!targetUrl) return;
     try {
+      const httpBase = targetUrl.replace(/^wss?:\/\//i, (m) => m.toLowerCase().startsWith('wss') ? 'https://' : 'http://').replace(/\/ws\/?$/i, '').replace(/\/+$/, '');
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
       const res = await fetch(`${httpBase}/api/great-lakes?_t=${Date.now()}`, { signal: controller ? controller.signal : undefined });
@@ -256,94 +244,6 @@ class AISClientService {
         }
       }
     } catch (e) {}
-  }
-
-  async setViewport(bounds) {
-    if (!bounds) return;
-    const minLat = Math.max(-90, Math.min(90, Number(bounds.minLat)));
-    const maxLat = Math.max(-90, Math.min(90, Number(bounds.maxLat)));
-    const minLon = Number(bounds.minLon);
-    const maxLon = Number(bounds.maxLon);
-    if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) return;
-
-    this.currentViewport = { minLat, maxLat, minLon, maxLon };
-
-    // Notify live WebSocket relay so VESSEL_BATCH only streams ships in view
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      try {
-        this.ws.send(JSON.stringify({ type: 'VIEWPORT', minLat, maxLat, minLon, maxLon }));
-      } catch (e) {}
-    }
-
-    // Query PostGIS/backend viewport slice when zoomed in below 120° longitude span
-    const lonSpan = maxLon - minLon;
-    const httpBase = this._getHttpBase(this.relayUrl);
-    if (!httpBase || lonSpan <= 0 || lonSpan >= 120) return;
-
-    if (this.viewportFetchAbort) {
-      try { this.viewportFetchAbort.abort(); } catch (e) {}
-    }
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    this.viewportFetchAbort = controller;
-    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
-
-    try {
-      const url = `${httpBase}/api/vessels?minLat=${minLat.toFixed(4)}&maxLat=${maxLat.toFixed(4)}&minLon=${minLon.toFixed(4)}&maxLon=${maxLon.toFixed(4)}&limit=3000&_t=${Date.now()}`;
-      const res = await fetch(url, { signal: controller ? controller.signal : undefined });
-      if (timeoutId) clearTimeout(timeoutId);
-      if (res.ok) {
-        const data = await res.json();
-        const list = Array.isArray(data) ? data : (data.vessels || []);
-        if (list.length > 0) {
-          this._upsertVessels(list, true, false);
-          this.hasPendingUpdates = true;
-          this.scheduleBatchNotify();
-        }
-      }
-    } catch (e) {
-      if (timeoutId) clearTimeout(timeoutId);
-    } finally {
-      if (this.viewportFetchAbort === controller) {
-        this.viewportFetchAbort = null;
-      }
-    }
-  }
-
-  async fetchVesselTrack(mmsi, hours = 48) {
-    if (!mmsi) return null;
-    const httpBase = this._getHttpBase(this.relayUrl);
-    if (!httpBase) return null;
-
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
-    try {
-      const safeMmsi = encodeURIComponent(String(mmsi));
-      const res = await fetch(`${httpBase}/api/vessel/${safeMmsi}/track?hours=${hours}&_t=${Date.now()}`, {
-        signal: controller ? controller.signal : undefined
-      });
-      if (timeoutId) clearTimeout(timeoutId);
-      if (!res.ok) return null;
-
-      const data = await res.json();
-      const track = Array.isArray(data?.track) ? data.track : [];
-      if (track.length === 0) return null;
-
-      const key = this.vessels.has(String(mmsi)) ? String(mmsi) : (this.vessels.has(mmsi) ? mmsi : null);
-      if (key !== null) {
-        const existing = this.vessels.get(key);
-        this.vessels.set(key, {
-          ...existing,
-          track,
-          track_hours: data.hours || hours
-        });
-        this.hasPendingUpdates = true;
-        this.scheduleBatchNotify();
-      }
-      return track;
-    } catch (e) {
-      if (timeoutId) clearTimeout(timeoutId);
-      return null;
-    }
   }
 
   async pollVessels() {
@@ -464,6 +364,36 @@ class AISClientService {
     }
   }
 
+  setViewport(bounds) {
+    if (!bounds || typeof bounds.minLat !== 'number') {
+      this.currentViewport = null;
+    } else {
+      this.currentViewport = {
+        minLat: Number(bounds.minLat.toFixed(3)),
+        maxLat: Number(bounds.maxLat.toFixed(3)),
+        minLon: Number(bounds.minLon.toFixed(3)),
+        maxLon: Number(bounds.maxLon.toFixed(3)),
+      };
+    }
+    this._sendViewport(false);
+  }
+
+  _sendViewport(force = false) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const key = this.currentViewport
+      ? `${this.currentViewport.minLat.toFixed(1)},${this.currentViewport.maxLat.toFixed(1)},${this.currentViewport.minLon.toFixed(1)},${this.currentViewport.maxLon.toFixed(1)}`
+      : 'GLOBAL';
+    if (!force && key === this._lastSentViewportKey) return;
+    this._lastSentViewportKey = key;
+    try {
+      if (this.currentViewport) {
+        this.ws.send(JSON.stringify({ type: 'VIEWPORT', ...this.currentViewport }));
+      } else {
+        this.ws.send(JSON.stringify({ type: 'VIEWPORT', clear: true }));
+      }
+    } catch (e) {}
+  }
+
   wakeUpRelay(targetUrl) {
     if (!targetUrl || typeof window === 'undefined') return;
     try {
@@ -541,12 +471,8 @@ class AISClientService {
         // Sync complete Great Lakes & St. Lawrence Seaway fleet immediately
         this.fetchGreatLakesFromRelay(targetUrl);
 
-        // Replay active map viewport so WebSocket stream stays region-scoped
-        if (this.currentViewport && this.ws && this.ws.readyState === WebSocket.OPEN) {
-          try {
-            this.ws.send(JSON.stringify({ type: 'VIEWPORT', ...this.currentViewport }));
-          } catch (e) {}
-        }
+        // Apply active map viewport filter on server immediately after connect
+        this._sendViewport(true);
 
         // Start ping/pong latency monitor
         if (this.pingInterval) clearInterval(this.pingInterval);
@@ -586,7 +512,14 @@ class AISClientService {
             this.hasPendingUpdates = true;
             this.scheduleBatchNotify();
           } else if (msg.type === 'VESSEL_UPDATE' && msg.vessel?.mmsi) {
-            this._upsertVessels([msg.vessel], true, false);
+            const v = msg.vessel;
+            const existing = this.vessels.get(v.mmsi);
+            const now = Date.now();
+            let ts = v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : null;
+            if (!ts && v.time_utc) {
+              try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
+            }
+            this.vessels.set(v.mmsi, { ...(existing || {}), ...v, last_updated_ts: ts || now });
             this.hasPendingUpdates = true;
             this.scheduleBatchNotify();
           }
