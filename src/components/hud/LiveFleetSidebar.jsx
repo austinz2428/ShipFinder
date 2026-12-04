@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Search, ChevronLeft, ChevronRight, Anchor, Navigation, Radio, Filter } from 'lucide-react';
+import { isGreatLakesVessel } from '../../utils/vesselFilters';
 
 const TYPE_COLORS = {
   cargo: '#eab308',
@@ -56,19 +57,9 @@ export default function LiveFleetSidebar({
     return 0;
   };
 
-  const isGreatLakes = (v) => {
-    if (v.is_great_lakes || v.strait === 'Great Lakes' || v.lake) return true;
-    const lat = v.lat;
-    const lon = v.lon;
-    if (typeof lat !== 'number' || typeof lon !== 'number') return false;
-    const inBasin = lat >= 41.0 && lat <= 49.5 && lon >= -93.0 && lon <= -76.0;
-    const inSeaway = lat >= 44.5 && lat <= 48.5 && lon > -76.0 && lon <= -69.8;
-    return inBasin || inSeaway;
-  };
-
   let processedVessels = vessels;
   if (selectedType === 'GREAT_LAKES') {
-    const glList = vessels.filter(isGreatLakes);
+    const glList = vessels.filter(isGreatLakesVessel);
     if (glMode === 'TOP20') {
       processedVessels = [...glList].sort((a, b) => (b.length || 0) - (a.length || 0));
     } else {

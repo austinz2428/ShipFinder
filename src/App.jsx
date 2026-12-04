@@ -17,6 +17,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [feedMode, setFeedMode] = useState('CONNECTING');
   const [relayUrl, setRelayUrl] = useState(null);
+  const [lastSyncTime, setLastSyncTime] = useState(null);
 
   const [layers, setLayers] = useState({
     tracks: true,
@@ -44,6 +45,9 @@ export default function App() {
       }
       if (data.relayUrl !== undefined) {
         setRelayUrl(data.relayUrl);
+      }
+      if (data.lastSyncTime) {
+        setLastSyncTime(data.lastSyncTime);
       }
 
       // If no selected vessel yet, default to SAM LAUD
@@ -105,6 +109,7 @@ export default function App() {
         latency={latency}
         feedMode={feedMode}
         relayUrl={relayUrl}
+        lastSyncTime={lastSyncTime}
       />
 
       {/* 2. Main Fullscreen Workspace Layout */}

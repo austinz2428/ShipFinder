@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Search, Bell, Mountain, Map as MapIcon, X, AlertTriangle, AlertCircle, Info, Radio } from 'lucide-react';
 import { INITIAL_ALERTS } from '../../data/mockVessels';
 import CloudRelayModal from './CloudRelayModal';
+import { isGreatLakesVessel } from '../../utils/vesselFilters';
 
 export default function TopBar({
   currentView = 'map', // 'map' | 'topo'
@@ -15,7 +16,8 @@ export default function TopBar({
   alertsCount,
   latency = 82,
   feedMode = 'CONNECTING',
-  relayUrl = null
+  relayUrl = null,
+  lastSyncTime = null
 }) {
   const [utcTime, setUtcTime] = useState('');
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
@@ -121,6 +123,11 @@ export default function TopBar({
     return 100;
   };
 
+  const greatLakesCount = useMemo(
+    () => allVessels.filter(isGreatLakesVessel).length,
+    [allVessels]
+  );
+
   const filteredVessels = useMemo(() => {
     const rawQ = searchQuery.trim();
     if (!rawQ) return [];
@@ -217,7 +224,7 @@ export default function TopBar({
           <span className="font-semibold text-tactical-text">{latency}ms</span>
         </div>
 
-        {/* Live Cloud Relay Pill */}
+        {/* Live Connection Status Pill */}
         <button
           onClick={() => setShowRelayModal(true)}
           className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold tracking-tight transition-all cursor-pointer ${
@@ -229,10 +236,10 @@ export default function TopBar({
           }`}
           title={
             feedMode === 'LIVE_RELAY'
-              ? '24/7 Live WebSocket Stream Active (0s delay)'
+              ? 'Live ship updates active (Click for connection details)'
               : feedMode === 'CONNECTING'
-              ? 'Auto-connecting to live AIS stream...'
-              : 'Static snapshot mode (Click to connect live stream)'
+              ? 'Waking up live ship stream (first load takes ~30-50s)'
+              : 'Showing saved ship positions (Click to reconnect live updates)'
           }
         >
           <span
@@ -246,17 +253,17 @@ export default function TopBar({
           />
           <span className="hidden sm:inline">
             {feedMode === 'LIVE_RELAY'
-              ? 'LIVE RELAY'
+              ? 'LIVE'
               : feedMode === 'CONNECTING'
-              ? 'CONNECTING LIVE...'
-              : 'CRON (15M)'}
+              ? 'CONNECTING...'
+              : 'SAVED FEED'}
           </span>
           <span className="sm:hidden">
             {feedMode === 'LIVE_RELAY'
               ? 'LIVE'
               : feedMode === 'CONNECTING'
               ? 'CONNECTING'
-              : 'CRON'}
+              : 'SAVED'}
           </span>
         </button>
 
@@ -550,13 +557,15 @@ export default function TopBar({
         </div>
       )}
 
-      {/* Cloud Relay Configuration Modal */}
+      {/* Visitor Connection Status Modal */}
       <CloudRelayModal
         isOpen={showRelayModal}
         onClose={() => setShowRelayModal(false)}
         feedMode={feedMode}
         latency={latency}
-        relayUrl={relayUrl}
+        vesselCount={allVessels.length}
+        greatLakesCount={greatLakesCount}
+        lastSyncTime={lastSyncTime}
       />
     </header>
   );
