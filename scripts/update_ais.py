@@ -20,12 +20,16 @@ logger = logging.getLogger("AISUpdater")
 
 AISSTREAM_URL = "wss://stream.aisstream.io/v0/stream"
 DEFAULT_FALLBACK_KEY = "484c88f1a086340afa5fb60ee9e90163176b739c"
+DEFAULT_RELAY_URL = "https://shipfinder-relay.onrender.com"
 
 # Grab API key from GitHub Secret / Environment Variable
 API_KEY = os.environ.get("AISSTREAM_API_KEY", "").strip() or DEFAULT_FALLBACK_KEY
+RELAY_URL = os.environ.get("SHIPFINDER_RELAY_URL", DEFAULT_RELAY_URL).strip().rstrip("/")
 
 # Duration to listen to AISStream WebSocket (in seconds)
-LISTEN_DURATION_SECONDS = int(os.environ.get("AIS_LISTEN_SECONDS", "35"))
+LISTEN_DURATION_SECONDS = int(os.environ.get("AIS_LISTEN_SECONDS", "45"))
+CONNECT_TIMEOUT_SECONDS = int(os.environ.get("AIS_CONNECT_TIMEOUT", "45"))
+MAX_VESSEL_AGE_DAYS = int(os.environ.get("AIS_MAX_AGE_DAYS", "7"))
 
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public")
 JSON_OUTPUT = os.path.join(OUTPUT_DIR, "vessels.json")
@@ -517,182 +521,354 @@ def load_existing_fleet():
 
     return fleet
 
-async def fetch_ais_stream(fleet):
-    import websockets
+def _normalize_ts(ts):
+    """Normalize epoch timestamp to seconds."""
+    if not ts:
+        return 0.0
+    try:
+        val = float(ts)
+        return val / 1000.0 if val > 1e11 else val
+    except (ValueError, TypeError):
+        return 0.0
 
-    logger.info("Connecting to AISStream: %s (Duration: %ds)", AISSTREAM_URL, LISTEN_DURATION_SECONDS)
-    messages_received = 0
-    updated_mmsi = set()
+
+def _process_ais_payload(data, fleet):
+    """Parse one decoded AISStream JSON payload and update fleet dict.
+
+    Returns the updated MMSI int if processed, or None if skipped.
+    """
+    if not isinstance(data, dict):
+        return None
+
+    err = data.get("error") or data.get("Error")
+    if err:
+        raise RuntimeError(f"AISStream error payload: {err}")
+
+    msg_type = data.get("MessageType")
+    if msg_type == "SubscriptionConfirmation":
+        return None
+
+    meta = data.get("MetaData", {})
+    mmsi_val = meta.get("MMSI")
+    if not mmsi_val:
+        return None
 
     try:
-        async with websockets.connect(AISSTREAM_URL, ping_interval=20, ping_timeout=20) as ws:
-            sub = {
-                "APIKey": API_KEY,
-                "BoundingBoxes": SUBSCRIPTION_BOXES
-            }
-            await ws.send(json.dumps(sub))
-            logger.info("Subscribed to %d prioritized maritime bounding boxes. Listening for live vessels...", len(SUBSCRIPTION_BOXES))
+        mmsi = int(mmsi_val)
+    except (ValueError, TypeError):
+        return None
 
-            start_time = time.time()
-            now_iso = datetime.now(timezone.utc).isoformat()
+    v = fleet.get(mmsi, {})
+    ship_name = meta.get("ShipName", "").strip().lstrip("@")
+    if ship_name:
+        v["name"] = ship_name
+    elif "name" not in v:
+        v["name"] = f"VESSEL-{mmsi}"
 
-            while (time.time() - start_time) < LISTEN_DURATION_SECONDS:
+    lat = meta.get("latitude", v.get("lat", 0.0))
+    lon = meta.get("longitude", v.get("lon", 0.0))
+
+    msg_body = data.get("Message", {})
+    pos = {}
+    if msg_type in ("PositionReport", "StandardClassBPositionReport", "ExtendedClassBPositionReport"):
+        pos = msg_body.get(msg_type, {}) if isinstance(msg_body, dict) else {}
+        if "Latitude" in pos and pos["Latitude"] is not None:
+            lat = pos["Latitude"]
+        if "Longitude" in pos and pos["Longitude"] is not None:
+            lon = pos["Longitude"]
+        if "Sog" in pos and pos["Sog"] is not None:
+            v["sog"] = round(float(pos["Sog"]), 1)
+        if "Cog" in pos and pos["Cog"] is not None:
+            v["cog"] = round(float(pos["Cog"]), 1)
+        if "TrueHeading" in pos and pos["TrueHeading"] not in (None, 511):
+            v["heading"] = round(float(pos["TrueHeading"]), 1)
+        else:
+            v["heading"] = v.get("cog", 0.0)
+
+        if msg_type == "StandardClassBPositionReport" and v.get("type", "Commercial Vessel") == "Commercial Vessel":
+            v["type"] = "Pleasure Craft"
+        if msg_type == "ExtendedClassBPositionReport":
+            if pos.get("ShipName"):
+                v["name"] = pos["ShipName"].strip().lstrip("@") or v["name"]
+            if pos.get("Type"):
+                v["type"] = map_ship_type(pos["Type"])
+
+    elif msg_type == "ShipStaticData":
+        static = msg_body.get("ShipStaticData", {}) if isinstance(msg_body, dict) else {}
+        if static.get("Name"):
+            v["name"] = static["Name"].strip().lstrip("@") or v["name"]
+        if static.get("ImoNumber"):
+            v["imo"] = static["ImoNumber"]
+        if static.get("CallSign"):
+            v["call_sign"] = static["CallSign"].strip()
+        if static.get("Type"):
+            v["type"] = map_ship_type(static["Type"])
+        if static.get("MaximumStaticDraught"):
+            v["draft"] = round(float(static["MaximumStaticDraught"]), 1)
+        if static.get("Destination"):
+            v["destination"] = static["Destination"].strip()
+        dim = static.get("Dimension", {})
+        if dim:
+            l = (dim.get("A") or 0) + (dim.get("B") or 0)
+            w = (dim.get("C") or 0) + (dim.get("D") or 0)
+            if l > 0:
+                v["length"] = l
+            if w > 0:
+                v["width"] = w
+
+    elif msg_type == "StaticDataReport":
+        sdr = msg_body.get("StaticDataReport", {}) if isinstance(msg_body, dict) else {}
+        rep_a = sdr.get("ReportA", {})
+        rep_b = sdr.get("ReportB", {})
+        if rep_a.get("Valid") and rep_a.get("ShipName"):
+            v["name"] = rep_a["ShipName"].strip().lstrip("@") or v["name"]
+        if rep_b.get("Valid"):
+            if rep_b.get("Type"):
+                v["type"] = map_ship_type(rep_b["Type"])
+            if rep_b.get("CallSign"):
+                v["call_sign"] = rep_b["CallSign"].strip()
+
+    # Coordinate sanity check
+    if is_valid_coord(lat, lon):
+        v["lat"] = round(float(lat), 5)
+        v["lon"] = round(float(lon), 5)
+    elif "lat" not in v or not is_valid_coord(v.get("lat"), v.get("lon")):
+        return None
+
+    v["mmsi"] = mmsi
+    if "sog" not in v:
+        v["sog"] = 0.0
+    if "cog" not in v:
+        v["cog"] = 0.0
+    if "heading" not in v:
+        v["heading"] = v.get("cog", 0.0)
+    if "type" not in v:
+        v["type"] = "Commercial Vessel"
+    if "flag" not in v:
+        v["flag"] = get_country_from_mmsi(mmsi)
+    if "length" not in v:
+        v["length"] = 180
+    if "width" not in v:
+        v["width"] = 28
+    if "draft" not in v:
+        v["draft"] = 8.0
+    if "destination" not in v:
+        v["destination"] = "EN ROUTE"
+    v["ais_status"] = "LIVE"
+    v["time_utc"] = meta.get("time_utc", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
+    v["last_updated"] = time.time()
+
+    if "NavigationalStatus" in pos and pos["NavigationalStatus"] is not None:
+        v["nav_status_code"] = pos["NavigationalStatus"]
+        v["nav_status"] = NAV_STATUS_MAP.get(pos["NavigationalStatus"], "Underway" if v["sog"] >= 0.5 else "Moored")
+    elif v.get("sog", 0) < 0.6:
+        v["nav_status"] = "Moored / At anchor"
+    else:
+        v["nav_status"] = "Underway using engine"
+
+    strait, lake = detect_strait_or_lake(v["lat"], v["lon"])
+    if "strait" not in v or v["strait"] == "High Seas":
+        v["strait"] = strait
+    if lake:
+        v["lake"] = lake
+
+    fleet[mmsi] = v
+    return mmsi
+
+
+async def fetch_ais_stream(fleet):
+    """Connect to AISStream via aiohttp WebSocket (supports slower 15-30s handshakes) and ingest live packets."""
+    import aiohttp
+
+    logger.info("Connecting to AISStream: %s (ConnectTimeout: %ds, Listen: %ds)",
+                AISSTREAM_URL, CONNECT_TIMEOUT_SECONDS, LISTEN_DURATION_SECONDS)
+    messages_received = 0
+    updated_mmsi = set()
+    max_attempts = 2
+
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_TIMEOUT_SECONDS)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        for attempt in range(1, max_attempts + 1):
+            try:
+                t0 = time.time()
+                async with session.ws_connect(AISSTREAM_URL, heartbeat=20.0, timeout=CONNECT_TIMEOUT_SECONDS) as ws:
+                    logger.info("Connected to AISStream in %.2fs (attempt %d/%d).", time.time() - t0, attempt, max_attempts)
+                    sub = {
+                        "APIKey": API_KEY,
+                        "BoundingBoxes": SUBSCRIPTION_BOXES
+                    }
+                    await ws.send_str(json.dumps(sub))
+                    logger.info("Subscribed to %d maritime bounding boxes. Listening for %ds...",
+                                len(SUBSCRIPTION_BOXES), LISTEN_DURATION_SECONDS)
+
+                    start_time = time.time()
+                    while (time.time() - start_time) < LISTEN_DURATION_SECONDS:
+                        try:
+                            msg = await ws.receive(timeout=5.0)
+                        except asyncio.TimeoutError:
+                            continue
+
+                        if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
+                            logger.warning("AISStream closed WebSocket (data=%s).", msg.data)
+                            break
+                        if msg.type == aiohttp.WSMsgType.ERROR:
+                            logger.warning("AISStream WebSocket error: %s", ws.exception())
+                            break
+                        if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                            continue
+
+                        raw_data = msg.data
+                        if isinstance(raw_data, bytes):
+                            raw_data = raw_data.decode("utf-8", errors="ignore")
+
+                        try:
+                            data = json.loads(raw_data)
+                        except Exception:
+                            continue
+
+                        try:
+                            mmsi = _process_ais_payload(data, fleet)
+                        except RuntimeError as err:
+                            logger.error("%s", err)
+                            break
+                        except Exception as err:
+                            logger.warning("Skipping malformed AIS payload: %s", err)
+                            continue
+
+                        if mmsi is not None:
+                            messages_received += 1
+                            updated_mmsi.add(mmsi)
+
+                if messages_received > 0:
+                    break
+            except Exception as e:
+                logger.error("AISStream connection attempt %d/%d failed: %s", attempt, max_attempts, e)
+                if attempt < max_attempts:
+                    await asyncio.sleep(2.0)
+
+    logger.info("Finished AIS stream listen. Processed %d messages (%d unique vessels updated).",
+                messages_received, len(updated_mmsi))
+    return messages_received, len(updated_mmsi)
+
+
+async def sync_from_relay(fleet):
+    """Fallback sync: pull recent (<24h) live positions from the cloud relay when direct AISStream yields too few updates."""
+    if not RELAY_URL:
+        return 0
+
+    import aiohttp
+
+    logger.info("Falling back to Cloud Relay sync: %s", RELAY_URL)
+    now_ts = time.time()
+    timeout = aiohttp.ClientTimeout(total=30, connect=15)
+
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            # Wake Render free tier if sleeping (wait up to ~50s)
+            awake = False
+            health_data = {}
+            for _ in range(10):
                 try:
-                    raw_data = await asyncio.wait_for(ws.recv(), timeout=5.0)
-                except asyncio.TimeoutError:
-                    continue
-
-                if isinstance(raw_data, bytes):
-                    raw_data = raw_data.decode("utf-8", errors="ignore")
-
-                try:
-                    data = json.loads(raw_data)
+                    async with session.get(f"{RELAY_URL}/health", timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                        if resp.status == 200:
+                            health_data = await resp.json()
+                            awake = True
+                            break
                 except Exception:
-                    continue
+                    pass
+                await asyncio.sleep(5.0)
 
-                msg_type = data.get("MessageType")
-                if msg_type == "SubscriptionConfirmation":
-                    continue
+            if not awake:
+                logger.error("Cloud Relay %s did not respond to /health wake-up.", RELAY_URL)
+                return 0
 
-                meta = data.get("MetaData", {})
-                mmsi_val = meta.get("MMSI")
-                if not mmsi_val:
-                    continue
+            uptime = float(health_data.get("uptime_seconds", 0) or 0)
+            if uptime < 20.0:
+                wait_sec = min(20.0, 20.0 - uptime)
+                logger.info("Relay just booted (uptime=%.1fs). Waiting %.1fs for live AIS ingest...", uptime, wait_sec)
+                await asyncio.sleep(wait_sec)
 
+            async with session.get(f"{RELAY_URL}/api/vessels", timeout=aiohttp.ClientTimeout(total=30)) as resp:
+                if resp.status != 200:
+                    logger.error("Cloud Relay /api/vessels returned HTTP %d", resp.status)
+                    return 0
+                raw = await resp.json()
+
+            relay_list = raw if isinstance(raw, list) else raw.get("vessels", [])
+            updated_count = 0
+            recent_cutoff = now_ts - 86400  # Strictly count positions updated within last 24h
+
+            for rv in relay_list:
+                if not isinstance(rv, dict):
+                    continue
+                mmsi_val = rv.get("mmsi")
+                if not mmsi_val or not is_valid_coord(rv.get("lat"), rv.get("lon")):
+                    continue
                 try:
                     mmsi = int(mmsi_val)
                 except (ValueError, TypeError):
                     continue
 
-                messages_received += 1
-                updated_mmsi.add(mmsi)
-
-                v = fleet.get(mmsi, {})
-                ship_name = meta.get("ShipName", "").strip().lstrip("@")
-                if ship_name:
-                    v["name"] = ship_name
-                elif "name" not in v:
-                    v["name"] = f"VESSEL-{mmsi}"
-
-                lat = meta.get("latitude", v.get("lat", 0.0))
-                lon = meta.get("longitude", v.get("lon", 0.0))
-
-                msg_body = data.get("Message", {})
-                if msg_type in ("PositionReport", "StandardClassBPositionReport", "ExtendedClassBPositionReport"):
-                    pos = msg_body.get(msg_type, {})
-                    if "Latitude" in pos and pos["Latitude"] is not None:
-                        lat = pos["Latitude"]
-                    if "Longitude" in pos and pos["Longitude"] is not None:
-                        lon = pos["Longitude"]
-                    if "Sog" in pos and pos["Sog"] is not None:
-                        v["sog"] = round(float(pos["Sog"]), 1)
-                    if "Cog" in pos and pos["Cog"] is not None:
-                        v["cog"] = round(float(pos["Cog"]), 1)
-                    if "TrueHeading" in pos and pos["TrueHeading"] not in (None, 511):
-                        v["heading"] = round(float(pos["TrueHeading"]), 1)
-                    else:
-                        v["heading"] = v.get("cog", 0.0)
-
-                    if msg_type == "StandardClassBPositionReport" and v.get("type", "Commercial Vessel") == "Commercial Vessel":
-                        v["type"] = "Pleasure Craft"
-                    if msg_type == "ExtendedClassBPositionReport":
-                        if pos.get("ShipName"):
-                            v["name"] = pos["ShipName"].strip().lstrip("@") or v["name"]
-                        if pos.get("Type"):
-                            v["type"] = map_ship_type(pos["Type"])
-
-                elif msg_type == "ShipStaticData":
-                    static = msg_body.get("ShipStaticData", {})
-                    if static.get("Name"):
-                        v["name"] = static["Name"].strip().lstrip("@") or v["name"]
-                    if static.get("ImoNumber"):
-                        v["imo"] = static["ImoNumber"]
-                    if static.get("CallSign"):
-                        v["call_sign"] = static["CallSign"].strip()
-                    if static.get("Type"):
-                        v["type"] = map_ship_type(static["Type"])
-                    if static.get("MaximumStaticDraught"):
-                        v["draft"] = round(float(static["MaximumStaticDraught"]), 1)
-                    if static.get("Destination"):
-                        v["destination"] = static["Destination"].strip()
-                    dim = static.get("Dimension", {})
-                    if dim:
-                        l = (dim.get("A") or 0) + (dim.get("B") or 0)
-                        w = (dim.get("C") or 0) + (dim.get("D") or 0)
-                        if l > 0: v["length"] = l
-                        if w > 0: v["width"] = w
-
-                elif msg_type == "StaticDataReport":
-                    sdr = msg_body.get("StaticDataReport", {})
-                    rep_a = sdr.get("ReportA", {})
-                    rep_b = sdr.get("ReportB", {})
-                    if rep_a.get("Valid") and rep_a.get("ShipName"):
-                        v["name"] = rep_a["ShipName"].strip().lstrip("@") or v["name"]
-                    if rep_b.get("Valid"):
-                        if rep_b.get("Type"):
-                            v["type"] = map_ship_type(rep_b["Type"])
-                        if rep_b.get("CallSign"):
-                            v["call_sign"] = rep_b["CallSign"].strip()
-
-                # Coordinate sanity check
-                if is_valid_coord(lat, lon):
-                    v["lat"] = round(float(lat), 5)
-                    v["lon"] = round(float(lon), 5)
-                elif "lat" not in v or not is_valid_coord(v["lat"], v["lon"]):
-                    # Don't add a vessel with missing/invalid coordinates
+                r_ts = _normalize_ts(rv.get("last_updated"))
+                if r_ts < recent_cutoff:
                     continue
 
-                v["mmsi"] = mmsi
-                if "sog" not in v: v["sog"] = 0.0
-                if "cog" not in v: v["cog"] = 0.0
-                if "heading" not in v: v["heading"] = v.get("cog", 0.0)
-                if "type" not in v: v["type"] = "Commercial Vessel"
-                if "flag" not in v: v["flag"] = get_country_from_mmsi(mmsi)
-                if "length" not in v: v["length"] = 180
-                if "width" not in v: v["width"] = 28
-                if "draft" not in v: v["draft"] = 8.0
-                if "destination" not in v: v["destination"] = "EN ROUTE"
-                v["ais_status"] = "LIVE"
-                v["time_utc"] = meta.get("time_utc", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
-                v["last_updated"] = time.time()
+                existing = fleet.get(mmsi)
+                existing_ts = _normalize_ts(existing.get("last_updated")) if existing else 0.0
+                if existing is not None and r_ts <= existing_ts + 1.0:
+                    continue
 
-                if "NavigationalStatus" in pos and pos["NavigationalStatus"] is not None:
-                    v["nav_status_code"] = pos["NavigationalStatus"]
-                    v["nav_status"] = NAV_STATUS_MAP.get(pos["NavigationalStatus"], "Underway" if v["sog"] >= 0.5 else "Moored")
-                elif v.get("sog", 0) < 0.6:
-                    v["nav_status"] = "Moored / At anchor"
-                else:
-                    v["nav_status"] = "Underway using engine"
+                merged = dict(existing) if existing else {}
+                merged.update(rv)
+                merged["mmsi"] = mmsi
+                merged["last_updated"] = r_ts
+                if existing:
+                    if existing.get("is_great_lakes"):
+                        merged["is_great_lakes"] = True
+                    if existing.get("protected"):
+                        merged["protected"] = True
+                    if existing.get("rank"):
+                        merged["rank"] = existing["rank"]
+                    if existing.get("lake") and not merged.get("lake"):
+                        merged["lake"] = existing["lake"]
 
-                strait, lake = detect_strait_or_lake(v["lat"], v["lon"])
-                if "strait" not in v or v["strait"] == "High Seas":
-                    v["strait"] = strait
-                if lake:
-                    v["lake"] = lake
+                fleet[mmsi] = merged
+                updated_count += 1
 
-                fleet[mmsi] = v
-
+            logger.info("Cloud Relay sync merged %d recent (<24h) live vessel updates.", updated_count)
+            return updated_count
     except Exception as e:
-        logger.warning("AISStream connection ended or encountered error: %s", e)
+        logger.error("Cloud Relay sync failed: %s", e)
+        return 0
 
-    logger.info("Finished AIS stream listen. Processed %d messages (%d unique vessels updated).",
-                messages_received, len(updated_mmsi))
 
 def save_fleet(fleet):
     os.makedirs(OUTPUT_DIR, exist_ok=True)
+    now_ts = time.time()
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    # Prune fleet if it exceeds 25,000 vessels (preserving Great Lakes and ranked vessels)
-    if len(fleet) > 25000:
-        protected = {
-            k: v for k, v in fleet.items()
-            if v.get("is_great_lakes") or v.get("protected") or v.get("rank")
-            or v.get("strait") == "Great Lakes" or v.get("lake")
-        }
-        others = [v for k, v in fleet.items() if k not in protected]
-        others.sort(key=lambda x: x.get("last_updated", 0), reverse=True)
-        keep_others = others[:max(0, 25000 - len(protected))]
-        fleet = {v["mmsi"]: v for v in list(protected.values()) + keep_others}
+    protected = {
+        k: v for k, v in fleet.items()
+        if v.get("is_great_lakes") or v.get("protected") or v.get("rank")
+    }
+    others = [v for k, v in fleet.items() if k not in protected]
+
+    # Prune old non-protected vessels so stale 30+ day ghost ships don't drown out live traffic
+    fresh_cutoff = now_ts - (MAX_VESSEL_AGE_DAYS * 86400)
+    fresh_others = [v for v in others if _normalize_ts(v.get("last_updated")) >= fresh_cutoff]
+    if len(fresh_others) >= 2500:
+        pruned = len(others) - len(fresh_others)
+        if pruned > 0:
+            logger.info("Pruned %d stale vessels older than %dd (keeping %d recent + %d protected).",
+                        pruned, MAX_VESSEL_AGE_DAYS, len(fresh_others), len(protected))
+        others = fresh_others
+
+    # Cap total fleet to 25,000 vessels (newest first)
+    if len(protected) + len(others) > 25000:
+        others.sort(key=lambda x: _normalize_ts(x.get("last_updated")), reverse=True)
+        others = others[:max(0, 25000 - len(protected))]
+
+    fleet = {v["mmsi"]: v for v in list(protected.values()) + others}
 
     # Format vessels array
     vessels_list = []
@@ -780,12 +956,29 @@ def save_fleet(fleet):
     logger.info("Wrote %d features to %s (Size: %.2f MB)",
                 len(geojson_features), GEOJSON_OUTPUT, os.path.getsize(GEOJSON_OUTPUT) / (1024 * 1024))
 
+
 async def main():
     logger.info("Starting ShipFinder automated AIS update...")
     fleet = load_existing_fleet()
-    await fetch_ais_stream(fleet)
+
+    _, direct_updated = await fetch_ais_stream(fleet)
+    fresh_cutoff = time.time() - (MAX_VESSEL_AGE_DAYS * 86400)
+    recent_count = sum(1 for v in fleet.values() if _normalize_ts(v.get("last_updated")) >= fresh_cutoff)
+
+    relay_updated = 0
+    if direct_updated < 100 or recent_count < 2500:
+        relay_updated = await sync_from_relay(fleet)
+
+    total_updated = direct_updated + relay_updated
+    if total_updated == 0:
+        logger.error("FAILED: 0 live vessel updates received from AISStream or Cloud Relay. Keeping existing snapshot untouched.")
+        if os.environ.get("AIS_STRICT_FAIL", "0").strip() == "1":
+            sys.exit(1)
+        return
+
     save_fleet(fleet)
-    logger.info("ShipFinder automated AIS update complete!")
+    logger.info("ShipFinder automated AIS update complete! (direct=%d, relay=%d)", direct_updated, relay_updated)
+
 
 if __name__ == "__main__":
     asyncio.run(main())

@@ -34,10 +34,15 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
-      - name: Ingest live positions from AISStream (35-45s listen)
+      - name: Ingest live positions from AISStream (with Cloud Relay fallback)
+        timeout-minutes: 4
         env:
           AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
-          AIS_LISTEN_SECONDS: "40"
+          AIS_LISTEN_SECONDS: "45"
+          AIS_CONNECT_TIMEOUT: "45"
+          AIS_MAX_AGE_DAYS: "7"
+          SHIPFINDER_RELAY_URL: "https://shipfinder-relay.onrender.com"
+          AIS_STRICT_FAIL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
         run: python scripts/update_ais.py
 
       - name: Commit updated vessels dataset
