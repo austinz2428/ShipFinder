@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { CHOKEPOINTS } from '../../data/mockVessels';
 import { aisClient } from '../../services/aisClient';
+import { getPingAge, getVesselTimestampMs } from '../../utils/vesselFilters';
 
 const MAP_STYLES = {
   nautical: {
@@ -48,36 +49,12 @@ function getShipColor(type) {
   return SHIP_COLORS.other;
 }
 
-function getPingAge(v) {
-  if (!v) return { label: 'LIVE', isRecent: true };
-  const now = Date.now();
-  let ts = v.last_updated_ts;
-  if (!ts && v.last_updated) {
-    ts = v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000;
-  }
-  if (!ts && v.time_utc) {
-    try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
-  }
-  if (!ts) return { label: 'LIVE AIS', isRecent: true };
-  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
-  if (diffSec < 60) return { label: `${diffSec}s ago`, isRecent: true };
-  if (diffSec < 3600) return { label: `${Math.floor(diffSec / 60)}m ago`, isRecent: diffSec < 900 };
-  if (diffSec < 86400) return { label: `${Math.floor(diffSec / 3600)}h ago`, isRecent: false };
-  return { label: `${Math.floor(diffSec / 86400)}d ago`, isRecent: false };
-}
-
 function formatLocationPingMessage(v) {
-  if (!v) return { title: 'Location: Just now', subtitle: 'Live AIS transponder ping', dot: '🟢', isRecent: true };
-  const now = Date.now();
-  let ts = v.last_updated_ts;
-  if (!ts && v.last_updated) {
-    ts = v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000;
-  }
-  if (!ts && v.time_utc) {
-    try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
-  }
-  if (!ts) return { title: 'Location: Just now', subtitle: 'Live GPS transponder', dot: '🟢', isRecent: true };
+  if (!v) return { title: 'Location: Just now', subtitle: 'Live AIS signal', dot: '🟢', isRecent: true };
+  const ts = getVesselTimestampMs(v);
+  if (!ts) return { title: 'Location: Saved position', subtitle: 'AIS position record', dot: '⚪', isRecent: false };
 
+  const now = Date.now();
   const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
   const sog = v.sog || 0;
   const status = v.nav_status || (sog >= 0.5 ? `${sog} KN` : 'Moored');
@@ -139,6 +116,7 @@ export default function GlobalMapView({
   onSelectVessel,
   onSwitchToTopographical,
   onOpenDrawer,
+  drawerOpen = false,
   layers = { tracks: true, anchorage: true },
   alerts = []
 }) {
@@ -567,6 +545,18 @@ export default function GlobalMapView({
     }
   };
 
+  // Clamp hover tooltip inside visible map area (accounting for open desktop drawer)
+  const getClampedTooltipStyle = () => {
+    const containerW = mapContainerRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024);
+    const containerH = mapContainerRef.current?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 768);
+    const rightMargin = drawerOpen && containerW >= 640 ? 436 : 16;
+    const tooltipW = 228;
+    const tooltipH = 165;
+    const left = Math.max(12, Math.min(tooltipPos.x + 15, containerW - rightMargin - tooltipW));
+    const top = Math.max(12, Math.min(tooltipPos.y - 45, containerH - tooltipH - 12));
+    return { left: `${left}px`, top: `${top}px` };
+  };
+
   return (
     <div className="relative w-full h-full overflow-hidden select-none bg-[#bdd7ee]">
       {/* Leaflet Map Div (Native Dragging, Panning, and Wheel Zooming) */}
@@ -592,7 +582,7 @@ export default function GlobalMapView({
                   : 'text-tactical-muted hover:text-tactical-text hover:bg-gray-100'
               }`}
             >
-              {key === 'nautical' ? 'LIVE MAP (OSM)' : key === 'satellite' ? 'SATELLITE (ESRI)' : key === 'ocean' ? 'OCEAN BASE' : 'TOPOGRAPHIC'}
+              {key === 'nautical' ? 'MAP' : key === 'satellite' ? 'SATELLITE' : key === 'ocean' ? 'OCEAN' : 'TERRAIN'}
             </button>
           ))}
         </div>
@@ -603,7 +593,7 @@ export default function GlobalMapView({
             <button
               key={cp.id}
               onClick={() => handleJumpToSector(cp)}
-              className="bg-white/90 hover:bg-[#ff4d15] hover:text-white text-tactical-text border border-tactical-border px-2 py-0.5 rounded text-[10px] font-mono font-medium shadow-sm transition-colors"
+              className="bg-white/90 hover:bg-[#ff4d15] hover:text-white text-tactical-text border border-tactical-border px-2 py-0.5 rounded text-[10px] font-mono font-medium shadow-sm transition-colors cursor-pointer"
             >
               {cp.name.split('/')[0]}
             </button>
@@ -611,9 +601,9 @@ export default function GlobalMapView({
         </div>
       </div>
 
-      {/* Top Right: Ship Type Legend & Filter Bar (Desktop) */}
-      <div className="hidden md:flex absolute top-3 right-3 z-20 bg-white/95 backdrop-blur-md p-2 rounded-md border border-tactical-border shadow-md items-center gap-3 text-[10px] font-mono">
-        <span className="text-tactical-dim font-bold uppercase">FLEET:</span>
+      {/* Top Right: Ship Type Legend & Filter Bar (Shifts left when detail drawer is open) */}
+      <div className={`hidden md:flex absolute top-3 right-3 ${drawerOpen ? 'sm:right-[432px]' : 'sm:right-3'} z-20 bg-white/95 backdrop-blur-md p-2 rounded-md border border-tactical-border shadow-md items-center gap-3 text-[10px] font-mono transition-all duration-150`}>
+        <span className="text-tactical-dim font-bold uppercase">FILTER:</span>
         <button
           onClick={() => setFilterType(filterType === 'CARGO' ? 'ALL' : 'CARGO')}
           className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${filterType === 'CARGO' ? 'bg-amber-100 ring-1 ring-amber-400 font-bold' : ''}`}
@@ -654,14 +644,11 @@ export default function GlobalMapView({
       {/* Hover Tooltip */}
       {hoveredVessel && (
         <div
-          className="absolute z-30 pointer-events-none bg-[#111620]/95 backdrop-blur-md border border-tactical-orange text-white p-2.5 rounded shadow-xl flex flex-col gap-1 min-w-[210px]"
-          style={{
-            left: `${tooltipPos.x + 15}px`,
-            top: `${tooltipPos.y - 45}px`
-          }}
+          className="absolute z-30 pointer-events-none bg-[#111620]/95 backdrop-blur-md border border-tactical-orange text-white p-2.5 rounded shadow-xl flex flex-col gap-1 min-w-[215px]"
+          style={getClampedTooltipStyle()}
         >
           <div className="flex items-center justify-between border-b border-[#2d3748] pb-1">
-            <span className="font-bold text-xs text-white">{hoveredVessel.name}</span>
+            <span className="font-bold text-xs text-white truncate max-w-[140px]">{hoveredVessel.name}</span>
             <span
               className="text-[9px] px-1.5 py-0.2 rounded font-bold uppercase"
               style={{ color: getShipColor(hoveredVessel.type) }}
@@ -670,14 +657,14 @@ export default function GlobalMapView({
             </span>
           </div>
           <div className="grid grid-cols-2 text-[10px] gap-x-2 gap-y-0.5 text-gray-300 font-mono">
-            <div>SOG: <span className="text-white font-semibold">{hoveredVessel.sog || 0} KN</span></div>
+            <div>SPD: <span className="text-white font-semibold">{hoveredVessel.sog || 0} KN</span></div>
             <div>HDG: <span className="text-white font-semibold">{hoveredVessel.heading || hoveredVessel.cog || 0}°T</span></div>
-            <div>FLAG: <span className="text-white">{hoveredVessel.flag || 'USA'}</span></div>
+            <div>FLAG: <span className="text-white">{hoveredVessel.flag || 'Unknown'}</span></div>
             <div>STATUS: <span className={(hoveredVessel.sog || 0) >= 0.5 ? 'text-emerald-400' : 'text-amber-400'}>{hoveredVessel.nav_status || ((hoveredVessel.sog || 0) >= 0.5 ? 'Underway' : 'Moored')}</span></div>
             <div className="col-span-2 text-[9px] pt-0.5 border-t border-[#2d3748]/60 flex items-center justify-between">
-              <span className="text-gray-400">LAST PING:</span>
+              <span className="text-gray-400">UPDATED:</span>
               <span className={getPingAge(hoveredVessel).isRecent ? 'text-emerald-400 font-bold' : 'text-amber-400'}>
-                {getPingAge(hoveredVessel).isRecent ? '🟢' : '🟡'} {getPingAge(hoveredVessel).label}
+                {getPingAge(hoveredVessel).isRecent ? '●' : '○'} {getPingAge(hoveredVessel).label}
               </span>
             </div>
             <div className="col-span-2 text-[9px] text-gray-400 truncate">
@@ -685,14 +672,14 @@ export default function GlobalMapView({
             </div>
           </div>
           <div className="mt-1 pt-1 border-t border-[#2d3748] text-[9px] text-tactical-orange font-semibold flex items-center justify-between">
-            <span>CLICK TO LOCK // 3D TOPO</span>
+            <span>Click for details &amp; 3D view</span>
             <span>▶</span>
           </div>
         </div>
       )}
 
-      {/* Bottom Target Card (When Vessel Selected) */}
-      {selectedVessel && (
+      {/* Bottom Selected Ship Card (shown when details drawer is collapsed) */}
+      {selectedVessel && !drawerOpen && (
         <div className="absolute bottom-2 sm:bottom-4 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-20 bg-white/95 backdrop-blur-md border border-tactical-orange text-tactical-text p-2.5 sm:px-5 sm:py-2.5 rounded-lg shadow-xl flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-5 max-w-[calc(100vw-1rem)]">
           <div className="flex items-center gap-2.5 w-full sm:w-auto">
             <div
@@ -703,9 +690,9 @@ export default function GlobalMapView({
             </div>
             <div className="flex flex-col truncate">
               <div className="flex items-center gap-2">
-                <span className="text-[8px] sm:text-[9px] text-tactical-dim font-bold uppercase tracking-wider">TARGET ACQUIRED</span>
-                <span className="text-[9px] text-emerald-700 font-semibold font-mono">
-                  {getPingAge(selectedVessel).isRecent ? '🟢' : '🟡'} {getPingAge(selectedVessel).label}
+                <span className="text-[8px] sm:text-[9px] text-tactical-dim font-bold uppercase tracking-wider">SELECTED SHIP</span>
+                <span className={`text-[9px] font-semibold font-mono ${getPingAge(selectedVessel).isRecent ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {getPingAge(selectedVessel).isRecent ? '●' : '○'} {getPingAge(selectedVessel).label}
                 </span>
               </div>
               <span className="text-xs sm:text-sm font-bold text-tactical-text truncate">{selectedVessel.name}</span>
@@ -719,16 +706,15 @@ export default function GlobalMapView({
             {onOpenDrawer && (
               <button
                 onClick={onOpenDrawer}
-                className="flex-1 sm:flex-none flex items-center justify-center gap-1 bg-gray-100 hover:bg-gray-200 text-tactical-text border border-tactical-border px-3 py-1.5 sm:py-2 rounded font-semibold text-[11px] sm:text-xs font-mono uppercase transition-all active:scale-95 shrink-0"
+                className="flex-1 sm:flex-none flex items-center justify-center gap-1 bg-gray-100 hover:bg-gray-200 text-tactical-text border border-tactical-border px-3 py-1.5 sm:py-2 rounded font-semibold text-[11px] sm:text-xs font-mono uppercase transition-all active:scale-95 shrink-0 cursor-pointer"
               >
                 <span>DETAILS</span>
-                <span>📋</span>
               </button>
             )}
 
             <button
               onClick={onSwitchToTopographical}
-              className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 bg-tactical-orange hover:bg-[#e03d07] text-white px-3 sm:px-4 py-1.5 sm:py-2 rounded font-semibold text-[11px] sm:text-xs font-mono tracking-wider uppercase transition-all shadow-md active:scale-95 shrink-0"
+              className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 bg-tactical-orange hover:bg-[#e03d07] text-white px-3 sm:px-4 py-1.5 sm:py-2 rounded font-semibold text-[11px] sm:text-xs font-mono tracking-wider uppercase transition-all shadow-md active:scale-95 shrink-0 cursor-pointer"
             >
               <span>3D VIEW</span>
               <span>➔</span>

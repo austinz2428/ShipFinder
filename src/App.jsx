@@ -30,7 +30,6 @@ export default function App() {
   // Connect to AIS client and subscribe to stream
   useEffect(() => {
     aisClient.connect();
-    aisClient.fetchInitialSnapshot();
 
     const unsubscribe = aisClient.subscribe((data) => {
       setVessels(data.vessels);
@@ -53,8 +52,16 @@ export default function App() {
       // If no selected vessel yet, default to SAM LAUD
       setSelectedVessel((prev) => {
         if (prev) {
-          const updated = data.vessels.find((v) => v.mmsi === prev.mmsi);
-          return updated || prev;
+          const updated = data.vessels.find((v) => String(v.mmsi) === String(prev.mmsi));
+          if (!updated) return prev;
+          const preservedTrack = (Array.isArray(updated.track) && updated.track.length >= (prev.track?.length || 0))
+            ? updated.track
+            : prev.track;
+          return {
+            ...updated,
+            ...(preservedTrack ? { track: preservedTrack } : {}),
+            ...(prev._focusTs ? { _focusTs: prev._focusTs } : {})
+          };
         }
         const samLaud = data.vessels.find((v) => v.name?.includes('SAM LAUD'));
         return samLaud || data.vessels[0] || null;
@@ -140,6 +147,7 @@ export default function App() {
               onSelectVessel={(v) => handleSelectVessel(v, false)}
               onSwitchToTopographical={handleSwitchToTopographical}
               onOpenDrawer={() => setShowDrawer(true)}
+              drawerOpen={showDrawer && Boolean(selectedVessel)}
               layers={layers}
               alerts={alerts}
             />
@@ -154,11 +162,11 @@ export default function App() {
             />
           )}
 
-          {/* Mobile Floating Fleet Button */}
-          {sidebarCollapsed && currentView === 'map' && (
+          {/* Mobile Floating Fleet Button (shifts up above bottom card when a ship is selected) */}
+          {sidebarCollapsed && currentView === 'map' && !showDrawer && (
             <button
               onClick={() => setSidebarCollapsed(false)}
-              className="sm:hidden absolute bottom-3 left-3 z-25 bg-[#111317]/95 text-white border border-gray-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition-all"
+              className={`sm:hidden absolute ${selectedVessel ? 'bottom-[118px]' : 'bottom-3'} left-3 z-25 bg-[#111317]/95 text-white border border-gray-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition-all`}
             >
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span>FLEET ({vessels.length.toLocaleString()})</span>

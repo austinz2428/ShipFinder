@@ -170,14 +170,14 @@ export default function TopBar({
 
         {/* Desktop Breadcrumbs */}
         <div className="hidden md:flex items-center gap-1 font-medium tracking-tight text-[11px] text-tactical-text">
-          <span className="font-semibold text-tactical-orange">ShipFinder 3D Fairway</span>
+          <span className="font-semibold text-tactical-orange">ShipFinder</span>
           <span className="text-tactical-dim">/</span>
-          <span className="text-tactical-muted">{selectedVessel?.strait || 'Waterway Sector'}</span>
+          <span className="text-tactical-muted">{selectedVessel?.lake || selectedVessel?.strait || 'Global Fleet'}</span>
           <span className="text-tactical-dim">/</span>
           <span className="font-semibold text-tactical-text">{selectedVessel?.name || 'SAM LAUD'}</span>
           {selectedVessel?.sog !== undefined && (
             <span className="ml-1 text-[10px] text-tactical-orange font-bold font-mono">
-              ({selectedVessel.sog} KN LIVE)
+              ({selectedVessel.sog} KN)
             </span>
           )}
         </div>
@@ -187,41 +187,35 @@ export default function TopBar({
       <div className="flex items-center bg-[#dbdee3] p-0.5 rounded border border-tactical-borderDark/40 shrink-0">
         <button
           onClick={() => onToggleView('map')}
-          className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded text-[10px] sm:text-[11px] transition-all ${
+          className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded text-[10px] sm:text-[11px] transition-all cursor-pointer ${
             currentView === 'map'
               ? 'bg-[#111317] text-white shadow-sm font-semibold'
               : 'text-tactical-muted hover:text-tactical-text'
           }`}
         >
           <MapIcon className="w-3 h-3" />
-          <span className="hidden sm:inline">LIVE MAP (US & GLOBE)</span>
+          <span className="hidden sm:inline">LIVE MAP</span>
           <span className="sm:hidden font-bold">MAP</span>
         </button>
         <button
           onClick={() => onToggleView('topo')}
-          className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded text-[10px] sm:text-[11px] transition-all ${
+          className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded text-[10px] sm:text-[11px] transition-all cursor-pointer ${
             currentView === 'topo'
               ? 'bg-tactical-orange text-white shadow-sm font-semibold'
               : 'text-tactical-muted hover:text-tactical-text'
           }`}
         >
           <Mountain className="w-3 h-3" />
-          <span className="hidden sm:inline">3D TOPO STRAIT</span>
+          <span className="hidden sm:inline">3D VIEW</span>
           <span className="sm:hidden font-bold">3D</span>
         </button>
       </div>
 
-      {/* Right: UTC Time, Latency, Live Relay, Search, and Alerts */}
+      {/* Right: UTC Time, Connection Status, Search, and Alerts */}
       <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
         {/* UTC Clock (Desktop only) */}
         <div className="hidden lg:block text-[11px] text-tactical-muted tracking-wider">
           {utcTime || '14:30:07 UTC+0'}
-        </div>
-
-        {/* Latency Monitor (Desktop only) */}
-        <div className="hidden md:flex items-center gap-1 text-[11px] text-tactical-dim">
-          <span>Latency:</span>
-          <span className="font-semibold text-tactical-text">{latency}ms</span>
         </div>
 
         {/* Live Connection Status Pill */}
