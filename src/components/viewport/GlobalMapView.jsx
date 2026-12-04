@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { CHOKEPOINTS } from '../../data/mockVessels';
+import { aisClient } from '../../services/aisClient';
 
 const MAP_STYLES = {
   nautical: {
@@ -151,11 +152,13 @@ export default function GlobalMapView({
   const selectedVesselRef = useRef(selectedVessel);
   const onSelectVesselRef = useRef(onSelectVessel);
   const alertsRef = useRef(alerts);
+  const layersRef = useRef(layers);
 
   useEffect(() => { vesselsRef.current = vessels; }, [vessels]);
   useEffect(() => { selectedVesselRef.current = selectedVessel; }, [selectedVessel]);
   useEffect(() => { onSelectVesselRef.current = onSelectVessel; }, [onSelectVessel]);
   useEffect(() => { alertsRef.current = alerts; }, [alerts]);
+  useEffect(() => { layersRef.current = layers; }, [layers]);
 
   const [mapStyleKey, setMapStyleKey] = useState('nautical');
   const [hoveredVessel, setHoveredVessel] = useState(null);
@@ -179,6 +182,45 @@ export default function GlobalMapView({
     const scaleFactor = Math.max(0.65, Math.min(1.5, zoom / 5));
     const currentVessels = vesselsRef.current || [];
     const currentSelected = selectedVesselRef.current;
+
+    // Draw historical wake polyline for the selected ship when Tracks layer is active
+    if (layersRef.current?.tracks !== false && currentSelected && Array.isArray(currentSelected.track) && currentSelected.track.length >= 2) {
+      ctx.save();
+      ctx.beginPath();
+      let started = false;
+      for (const pt of currentSelected.track) {
+        if (!Array.isArray(pt) || pt.length < 2) continue;
+        const lat = Number(pt[0]);
+        const lon = Number(pt[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        const cPt = map.latLngToContainerPoint([lat, lon]);
+        if (!started) {
+          ctx.moveTo(cPt.x, cPt.y);
+          started = true;
+        } else {
+          ctx.lineTo(cPt.x, cPt.y);
+        }
+      }
+      if (started) {
+        ctx.strokeStyle = 'rgba(234, 88, 12, 0.78)';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+
+        const lastRaw = currentSelected.track[currentSelected.track.length - 1];
+        if (Array.isArray(lastRaw) && Number.isFinite(currentSelected.lat) && Number.isFinite(currentSelected.lon)) {
+          const lastPt = map.latLngToContainerPoint([Number(lastRaw[0]), Number(lastRaw[1])]);
+          const livePt = map.latLngToContainerPoint([currentSelected.lat, currentSelected.lon]);
+          ctx.beginPath();
+          ctx.moveTo(lastPt.x, lastPt.y);
+          ctx.lineTo(livePt.x, livePt.y);
+          ctx.strokeStyle = 'rgba(234, 88, 12, 0.92)';
+          ctx.setLineDash([]);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
 
     // Draw Vessels
     currentVessels.forEach(v => {
@@ -415,9 +457,27 @@ export default function GlobalMapView({
 
     updateCanvasSize();
 
+    let viewportSyncTimer = null;
+    const syncMapViewport = () => {
+      if (viewportSyncTimer) clearTimeout(viewportSyncTimer);
+      viewportSyncTimer = setTimeout(() => {
+        if (!mapInstanceRef.current) return;
+        const b = mapInstanceRef.current.getBounds();
+        aisClient.setViewport({
+          minLat: b.getSouth(),
+          maxLat: b.getNorth(),
+          minLon: b.getWest(),
+          maxLon: b.getEast(),
+        });
+      }, 350);
+    };
+
     map.on('move', renderCanvas);
     map.on('zoom', renderCanvas);
+    map.on('moveend', syncMapViewport);
+    map.on('zoomend', syncMapViewport);
     map.on('resize', updateCanvasSize);
+    syncMapViewport();
 
     // Mouse Move & Hover detection directly on the Map (Native Leaflet events)
     map.on('mousemove', (e) => {
@@ -470,15 +530,16 @@ export default function GlobalMapView({
     });
 
     return () => {
+      if (viewportSyncTimer) clearTimeout(viewportSyncTimer);
       map.remove();
       mapInstanceRef.current = null;
     };
   }, []);
 
-  // Update canvas whenever vessels or selectedVessel changes
+  // Update canvas whenever vessels, selectedVessel, or visible layers change
   useEffect(() => {
     renderCanvas();
-  }, [vessels, selectedVessel, renderCanvas]);
+  }, [vessels, selectedVessel, layers, renderCanvas]);
 
   // Continuously refresh canvas every 1s so the above-marker speech bubble ("Location: Just now (X seconds ago)") and moving chevrons update live
   useEffect(() => {
