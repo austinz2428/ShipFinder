@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Search, ChevronLeft, ChevronRight, Anchor, Navigation, Radio, Filter } from 'lucide-react';
-import { isGreatLakesVessel } from '../../utils/vesselFilters';
+import { isGreatLakesVessel, getVesselTimestampMs, getPingAge } from '../../utils/vesselFilters';
 
 const TYPE_COLORS = {
   cargo: '#eab308',
@@ -21,24 +21,6 @@ function getVesselColor(type) {
   return TYPE_COLORS.other;
 }
 
-function getPingAgeString(v) {
-  if (!v) return 'LIVE';
-  const now = Date.now();
-  let ts = v.last_updated_ts;
-  if (!ts && v.last_updated) {
-    ts = v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000;
-  }
-  if (!ts && v.time_utc) {
-    try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
-  }
-  if (!ts) return 'LIVE';
-  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
-  if (diffSec < 60) return `${diffSec}s`;
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`;
-  return `${Math.floor(diffSec / 86400)}d`;
-}
-
 export default function LiveFleetSidebar({
   vessels = [],
   selectedVessel,
@@ -50,12 +32,7 @@ export default function LiveFleetSidebar({
   const [selectedType, setSelectedType] = useState('ALL');
   const [glMode, setGlMode] = useState('ALL'); // 'ALL' | 'TOP20'
 
-  const getUpdatedMs = (v) => {
-    if (!v) return 0;
-    if (v.last_updated_ts) return v.last_updated_ts;
-    if (v.last_updated) return v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000;
-    return 0;
-  };
+  const getUpdatedMs = (v) => getVesselTimestampMs(v) || 0;
 
   let processedVessels = vessels;
   if (selectedType === 'GREAT_LAKES') {
@@ -125,7 +102,7 @@ export default function LiveFleetSidebar({
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             <span className="font-bold text-tactical-text text-xs uppercase tracking-wider">
-              LIVE FLEET DIRECTORY
+              FLEET DIRECTORY
             </span>
           </div>
           <button
@@ -219,9 +196,9 @@ export default function LiveFleetSidebar({
           const isSelected = selectedVessel && selectedVessel.mmsi === v.mmsi;
           const isUnderway = v.sog && v.sog >= 0.5;
           const color = getVesselColor(v.type);
-          const lengthFt = Math.round((v.length || 0) * 3.28084);
-          const widthFt = Math.round((v.width || 0) * 3.28084);
-          const pingStr = getPingAgeString(v);
+          const lengthFt = v.length ? Math.round(v.length * 3.28084) : null;
+          const widthFt = v.width ? Math.round(v.width * 3.28084) : null;
+          const pingStr = getPingAge(v, { compact: true }).label;
           const showRank = selectedType === 'GREAT_LAKES' && glMode === 'TOP20';
 
           return (
@@ -254,15 +231,15 @@ export default function LiveFleetSidebar({
                   <div className="flex items-center gap-1.5 text-[9px] text-tactical-dim">
                     {showRank ? (
                       <>
-                        <span className="font-semibold text-amber-800">{lengthFt.toLocaleString()} FT</span>
+                        <span className="font-semibold text-amber-800">{lengthFt ? `${lengthFt.toLocaleString()} FT` : '—'}</span>
                         <span>·</span>
-                        <span className="text-gray-500">{widthFt} FT BEAM</span>
+                        <span className="text-gray-500">{widthFt ? `${widthFt} FT BEAM` : '—'}</span>
                       </>
                     ) : (
                       <>
                         <span>{v.type?.split(' ')[0] || 'Vessel'}</span>
                         <span>·</span>
-                        <span>{v.flag || 'USA'}</span>
+                        <span>{v.flag || 'Unknown'}</span>
                       </>
                     )}
                   </div>
@@ -298,7 +275,7 @@ export default function LiveFleetSidebar({
           <span>TRACKING: <strong className="text-tactical-text font-bold text-xs">{vessels.length.toLocaleString()}</strong></span>
           <span className="text-emerald-600 font-bold flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            AISSTREAM LIVE
+            AIS LIVE
           </span>
         </div>
         {filteredVessels.length > displayVessels.length && (
