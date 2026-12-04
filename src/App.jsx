@@ -49,16 +49,8 @@ export default function App() {
       // If no selected vessel yet, default to SAM LAUD
       setSelectedVessel((prev) => {
         if (prev) {
-          const updated = data.vessels.find((v) => String(v.mmsi) === String(prev.mmsi));
-          if (!updated) return prev;
-          const preservedTrack = (Array.isArray(updated.track) && updated.track.length >= (prev.track?.length || 0))
-            ? updated.track
-            : prev.track;
-          return {
-            ...updated,
-            ...(preservedTrack ? { track: preservedTrack } : {}),
-            ...(prev._focusTs ? { _focusTs: prev._focusTs } : {})
-          };
+          const updated = data.vessels.find((v) => v.mmsi === prev.mmsi);
+          return updated || prev;
         }
         const samLaud = data.vessels.find((v) => v.name?.includes('SAM LAUD'));
         return samLaud || data.vessels[0] || null;
@@ -67,22 +59,6 @@ export default function App() {
 
     return () => unsubscribe();
   }, []);
-
-  // Hydrate 48-hour PostGIS track history whenever the selected ship changes
-  useEffect(() => {
-    const mmsi = selectedVessel?.mmsi;
-    if (!mmsi) return;
-    let cancelled = false;
-    aisClient.fetchVesselTrack(mmsi, 48).then((track) => {
-      if (cancelled || !Array.isArray(track) || track.length === 0) return;
-      setSelectedVessel((prev) =>
-        prev && String(prev.mmsi) === String(mmsi)
-          ? { ...prev, track }
-          : prev
-      );
-    });
-    return () => { cancelled = true; };
-  }, [selectedVessel?.mmsi]);
 
   const handleSelectVessel = (vessel, openDrawer = false) => {
     if (currentView !== 'map') {

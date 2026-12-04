@@ -183,45 +183,6 @@ export default function GlobalMapView({
     const currentVessels = vesselsRef.current || [];
     const currentSelected = selectedVesselRef.current;
 
-    // Draw historical wake polyline for the selected ship when Tracks layer is active
-    if (layersRef.current?.tracks !== false && currentSelected && Array.isArray(currentSelected.track) && currentSelected.track.length >= 2) {
-      ctx.save();
-      ctx.beginPath();
-      let started = false;
-      for (const pt of currentSelected.track) {
-        if (!Array.isArray(pt) || pt.length < 2) continue;
-        const lat = Number(pt[0]);
-        const lon = Number(pt[1]);
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-        const cPt = map.latLngToContainerPoint([lat, lon]);
-        if (!started) {
-          ctx.moveTo(cPt.x, cPt.y);
-          started = true;
-        } else {
-          ctx.lineTo(cPt.x, cPt.y);
-        }
-      }
-      if (started) {
-        ctx.strokeStyle = 'rgba(234, 88, 12, 0.78)';
-        ctx.lineWidth = 2.2;
-        ctx.setLineDash([6, 4]);
-        ctx.stroke();
-
-        const lastRaw = currentSelected.track[currentSelected.track.length - 1];
-        if (Array.isArray(lastRaw) && Number.isFinite(currentSelected.lat) && Number.isFinite(currentSelected.lon)) {
-          const lastPt = map.latLngToContainerPoint([Number(lastRaw[0]), Number(lastRaw[1])]);
-          const livePt = map.latLngToContainerPoint([currentSelected.lat, currentSelected.lon]);
-          ctx.beginPath();
-          ctx.moveTo(lastPt.x, lastPt.y);
-          ctx.lineTo(livePt.x, livePt.y);
-          ctx.strokeStyle = 'rgba(234, 88, 12, 0.92)';
-          ctx.setLineDash([]);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    }
-
     // Draw Vessels
     currentVessels.forEach(v => {
       // Filter if applied
@@ -279,8 +240,26 @@ export default function GlobalMapView({
         ctx.restore();
       }
 
-      // If Selected: Draw Tactical Targeting Brackets & Label
+      // If Selected: Draw preserved GPS track trail + Tactical Targeting Brackets & Label
       if (isSelected) {
+        if (layersRef.current?.tracks !== false && Array.isArray(v.track) && v.track.length > 1) {
+          ctx.save();
+          ctx.strokeStyle = '#ff4d15';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          v.track.forEach((pt, idx) => {
+            if (Array.isArray(pt) && pt.length >= 2) {
+              const tpt = map.latLngToContainerPoint([pt[0], pt[1]]);
+              if (idx === 0) ctx.moveTo(tpt.x, tpt.y);
+              else ctx.lineTo(tpt.x, tpt.y);
+            }
+          });
+          ctx.lineTo(point.x, point.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+
         const boxSize = 14 * scaleFactor;
 
         // Red/Orange Corner Reticle Brackets [ ]
@@ -457,11 +436,20 @@ export default function GlobalMapView({
 
     updateCanvasSize();
 
-    let viewportSyncTimer = null;
-    const syncMapViewport = () => {
-      if (viewportSyncTimer) clearTimeout(viewportSyncTimer);
-      viewportSyncTimer = setTimeout(() => {
+    map.on('move', renderCanvas);
+    map.on('zoom', renderCanvas);
+    map.on('resize', updateCanvasSize);
+
+    let viewportTimer = null;
+    const syncViewport = () => {
+      if (viewportTimer) clearTimeout(viewportTimer);
+      viewportTimer = setTimeout(() => {
         if (!mapInstanceRef.current) return;
+        const z = mapInstanceRef.current.getZoom();
+        if (z <= 3) {
+          aisClient.setViewport(null);
+          return;
+        }
         const b = mapInstanceRef.current.getBounds();
         aisClient.setViewport({
           minLat: b.getSouth(),
@@ -469,15 +457,12 @@ export default function GlobalMapView({
           minLon: b.getWest(),
           maxLon: b.getEast(),
         });
-      }, 350);
+      }, 250);
     };
 
-    map.on('move', renderCanvas);
-    map.on('zoom', renderCanvas);
-    map.on('moveend', syncMapViewport);
-    map.on('zoomend', syncMapViewport);
-    map.on('resize', updateCanvasSize);
-    syncMapViewport();
+    syncViewport();
+    map.on('moveend', syncViewport);
+    map.on('zoomend', syncViewport);
 
     // Mouse Move & Hover detection directly on the Map (Native Leaflet events)
     map.on('mousemove', (e) => {
@@ -530,16 +515,16 @@ export default function GlobalMapView({
     });
 
     return () => {
-      if (viewportSyncTimer) clearTimeout(viewportSyncTimer);
+      if (viewportTimer) clearTimeout(viewportTimer);
       map.remove();
       mapInstanceRef.current = null;
     };
   }, []);
 
-  // Update canvas whenever vessels, selectedVessel, or visible layers change
+  // Update canvas whenever vessels or selectedVessel changes
   useEffect(() => {
     renderCanvas();
-  }, [vessels, selectedVessel, layers, renderCanvas]);
+  }, [vessels, selectedVessel, renderCanvas]);
 
   // Continuously refresh canvas every 1s so the above-marker speech bubble ("Location: Just now (X seconds ago)") and moving chevrons update live
   useEffect(() => {

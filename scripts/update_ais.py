@@ -174,14 +174,25 @@ async def fetch_ais_stream(fleet):
     return g_msgs + gl_msgs, len(all_updated)
 
 
-async def sync_from_relay(fleet):
-    """Fallback sync: pull recent (<24h) live positions from the cloud relay when direct AISStream yields too few updates."""
+def _clean_track(raw_track):
+    """Validate and bound GPS breadcrumb track points (max 20 points)."""
+    if not isinstance(raw_track, list):
+        return None
+    cleaned = []
+    for pt in raw_track[-20:]:
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2 and is_valid_coord(pt[0], pt[1]):
+            cleaned.append([round(float(pt[0]), 5), round(float(pt[1]), 5)])
+    return cleaned or None
+
+
+async def sync_from_relay(fleet, wait_if_sleeping=True):
+    """Pull recent (<24h) live positions and GPS trails from the cloud relay."""
     if not RELAY_URL:
         return 0
 
     import aiohttp
 
-    logger.info("Syncing recent live fleet from Cloud Relay: %s", RELAY_URL)
+    logger.info("Checking Cloud Relay for accumulated fleet/trails: %s", RELAY_URL)
     now_ts = time.time()
     timeout = aiohttp.ClientTimeout(total=30, connect=15)
 
@@ -189,23 +200,29 @@ async def sync_from_relay(fleet):
         async with aiohttp.ClientSession(timeout=timeout) as session:
             awake = False
             health_data = {}
-            for _ in range(10):
+            attempts = 10 if wait_if_sleeping else 1
+            for idx in range(attempts):
                 try:
-                    async with session.get(f"{RELAY_URL}/health", timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                    req_timeout = 10 if wait_if_sleeping else 5
+                    async with session.get(f"{RELAY_URL}/health", timeout=aiohttp.ClientTimeout(total=req_timeout)) as resp:
                         if resp.status == 200:
                             health_data = await resp.json()
                             awake = True
                             break
                 except Exception:
                     pass
-                await asyncio.sleep(5.0)
+                if idx + 1 < attempts:
+                    await asyncio.sleep(5.0)
 
             if not awake:
-                logger.error("Cloud Relay %s did not respond to /health wake-up.", RELAY_URL)
+                if wait_if_sleeping:
+                    logger.error("Cloud Relay %s did not respond to /health wake-up.", RELAY_URL)
+                else:
+                    logger.info("Cloud Relay appears asleep; skipping optional harvest since direct AISStream succeeded.")
                 return 0
 
             uptime = float(health_data.get("uptime_seconds", 0) or 0)
-            if uptime < 20.0:
+            if wait_if_sleeping and uptime < 20.0:
                 wait_sec = min(20.0, 20.0 - uptime)
                 logger.info("Relay just booted (uptime=%.1fs). Waiting %.1fs for live AIS ingest...", uptime, wait_sec)
                 await asyncio.sleep(wait_sec)
@@ -237,13 +254,24 @@ async def sync_from_relay(fleet):
 
                 existing = fleet.get(mmsi)
                 existing_ts = normalize_ts(existing.get("last_updated")) if existing else 0.0
-                if existing is not None and r_ts <= existing_ts + 1.0:
+                rv_track = _clean_track(rv.get("track"))
+                ex_track = _clean_track(existing.get("track")) if existing else None
+
+                has_newer_pos = existing is None or r_ts > existing_ts + 1.0
+                has_richer_track = rv_track is not None and len(rv_track) > len(ex_track or [])
+                if not has_newer_pos and not has_richer_track:
                     continue
 
                 merged = dict(existing) if existing else {}
-                merged.update(rv)
-                merged["mmsi"] = mmsi
-                merged["last_updated"] = r_ts
+                if has_newer_pos:
+                    merged.update(rv)
+                    merged["mmsi"] = mmsi
+                    merged["last_updated"] = r_ts
+                if rv_track and (has_richer_track or not ex_track):
+                    merged["track"] = rv_track
+                elif ex_track:
+                    merged["track"] = ex_track
+
                 strait_name, lake_name = detect_strait_or_lake(float(merged["lat"]), float(merged["lon"]))
                 merged["strait"] = strait_name
                 if lake_name:
@@ -255,7 +283,7 @@ async def sync_from_relay(fleet):
                 fleet[mmsi] = merged
                 updated_count += 1
 
-            logger.info("Cloud Relay sync merged %d recent (<24h) live vessel updates.", updated_count)
+            logger.info("Cloud Relay sync merged %d recent (<24h) live vessel/track updates.", updated_count)
             return updated_count
     except Exception as e:
         logger.error("Cloud Relay sync failed: %s", e)
@@ -324,6 +352,9 @@ def save_fleet(fleet):
             vessel_obj["imo"] = v["imo"]
         if v.get("call_sign"):
             vessel_obj["call_sign"] = v["call_sign"]
+        cleaned_track = _clean_track(v.get("track"))
+        if cleaned_track:
+            vessel_obj["track"] = cleaned_track
         vessels_list.append(vessel_obj)
 
     output_data = {
@@ -384,9 +415,8 @@ async def main():
     fresh_cutoff = time.time() - (MAX_VESSEL_AGE_DAYS * 86400)
     recent_count = sum(1 for v in fleet.values() if normalize_ts(v.get("last_updated")) >= fresh_cutoff)
 
-    relay_updated = 0
-    if direct_updated < 100 or recent_count < 2500:
-        relay_updated = await sync_from_relay(fleet)
+    need_fallback = direct_updated < 100 or recent_count < 2500
+    relay_updated = await sync_from_relay(fleet, wait_if_sleeping=need_fallback)
 
     total_updated = direct_updated + relay_updated
     if total_updated == 0:
