@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
+from db import DatabaseStore
 from maritime_shared import (
     GREAT_LAKES_BOXES,
     NAV_STATUS_MAP,
@@ -30,6 +31,8 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 DEFAULT_API_KEY = "484c88f1a086340afa5fb60ee9e90163176b739c"
 API_KEY = os.environ.get("AISSTREAM_API_KEY", "").strip() or DEFAULT_API_KEY
 AISSTREAM_URL = "wss://stream.aisstream.io/v0/stream"
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+DB_FLUSH_SECONDS = int(os.environ.get("DB_FLUSH_SECONDS", "10"))
 VESSELFINDER_API_KEY = os.environ.get("VESSELFINDER_API_KEY", "").strip()
 VESSELFINDER_POLL_SECONDS = int(os.environ.get("VESSELFINDER_POLL_SECONDS", "120"))
 MAX_VESSEL_AGE_DAYS = int(os.environ.get("AIS_MAX_AGE_DAYS", "7"))
@@ -37,7 +40,9 @@ MAX_VESSEL_AGE_DAYS = int(os.environ.get("AIS_MAX_AGE_DAYS", "7"))
 START_TIME = time.time()
 vessels_db = {}
 connected_clients = set()
+client_viewports = {}  # ws -> (min_lat, max_lat, min_lon, max_lon)
 update_batch = {}  # mmsi -> vessel dict for buffered broadcast
+db_store = DatabaseStore()
 
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -182,30 +187,68 @@ def _evict_if_full():
     del vessels_db[oldest]
 
 
-# High-efficiency batch broadcaster (flushes every 250ms)
+# High-efficiency batch broadcaster (flushes every 250ms, supports per-client viewport filtering)
+async def _send_chunked(clients, vessels):
+    chunk_size = 200
+    for i in range(0, len(vessels), chunk_size):
+        chunk = vessels[i:i + chunk_size]
+        msg_str = json.dumps({
+            "type": "VESSEL_BATCH",
+            "count": len(chunk),
+            "vessels": chunk,
+        })
+        stale = []
+        for client in clients:
+            try:
+                if not client.closed:
+                    await client.send_str(msg_str)
+            except Exception:
+                stale.append(client)
+        for c in stale:
+            connected_clients.discard(c)
+            client_viewports.pop(c, None)
+
+
 async def batch_broadcast_worker():
     while True:
         await asyncio.sleep(0.25)
         if update_batch and connected_clients:
             batch_list = list(update_batch.values())
             update_batch.clear()
-            chunk_size = 200
-            for i in range(0, len(batch_list), chunk_size):
-                chunk = batch_list[i:i + chunk_size]
-                msg_str = json.dumps({
-                    "type": "VESSEL_BATCH",
-                    "count": len(chunk),
-                    "vessels": chunk,
-                })
-                stale = []
-                for client in list(connected_clients):
-                    try:
-                        if not client.closed:
-                            await client.send_str(msg_str)
-                    except Exception:
-                        stale.append(client)
-                for c in stale:
-                    connected_clients.discard(c)
+
+            global_clients = [c for c in list(connected_clients) if c not in client_viewports]
+            viewport_clients = [c for c in list(connected_clients) if c in client_viewports]
+
+            if global_clients:
+                await _send_chunked(global_clients, batch_list)
+
+            for client in viewport_clients:
+                bounds = client_viewports.get(client)
+                if not bounds:
+                    continue
+                min_lat, max_lat, min_lon, max_lon = bounds
+                filtered = [
+                    v for v in batch_list
+                    if min_lat <= v.get("lat", -999) <= max_lat and min_lon <= v.get("lon", -999) <= max_lon
+                ]
+                if filtered:
+                    await _send_chunked([client], filtered)
+
+
+async def db_flush_worker():
+    """Flush batched vessel updates to Supabase Postgres every DB_FLUSH_SECONDS."""
+    while True:
+        await asyncio.sleep(DB_FLUSH_SECONDS)
+        if db_store.enabled:
+            await db_store.flush_dirty(vessels_db)
+
+
+async def db_prune_worker():
+    """Periodically prune 48h+ track history and 7d+ stale vessels to stay inside Supabase free quota."""
+    while True:
+        await asyncio.sleep(1800)
+        if db_store.enabled:
+            await db_store.prune_old_records()
 
 
 async def aisstream_worker(boxes, label="Global"):
@@ -245,6 +288,7 @@ async def aisstream_worker(boxes, label="Global"):
                             break
 
                         if mmsi is not None:
+                            db_store.mark_dirty(mmsi)
                             _evict_if_full()
 
             except asyncio.CancelledError:
@@ -320,6 +364,7 @@ async def vesselfinder_api_worker():
                                 apply_gl_spec_enrichment(rec, mmsi)
                                 vessels_db[mmsi] = rec
                                 update_batch[mmsi] = rec
+                                db_store.mark_dirty(mmsi)
                                 updated += 1
                             if updated:
                                 logger.info("[VesselFinder] Synced %d live vessels.", updated)
@@ -344,8 +389,9 @@ async def handle_health(request):
         "tracked_vessels": len(vessels_db),
         "great_lakes_vessels": gl_count,
         "connected_clients": len(connected_clients),
+        "database": db_store.status_label(),
         "uptime_seconds": round(time.time() - START_TIME, 1),
-        "version": "2.3.0",
+        "version": "2.4.0",
     }, headers=CORS_HEADERS)
 
 
@@ -373,16 +419,25 @@ async def handle_get_vessels(request):
         try:
             min_lat_f, max_lat_f = float(min_lat), float(max_lat)
             min_lon_f, max_lon_f = float(min_lon), float(max_lon)
-            filtered = [
-                v for v in vessels_db.values()
-                if min_lat_f <= v.get("lat", -999) <= max_lat_f and min_lon_f <= v.get("lon", -999) <= max_lon_f
-            ]
-            if limit > 0:
-                filtered = filtered[:limit]
+            query_limit = limit if limit > 0 else 5000
+
+            filtered = None
+            if db_store.enabled:
+                filtered = await db_store.query_bbox(min_lat_f, max_lat_f, min_lon_f, max_lon_f, limit=query_limit)
+
+            if filtered is None:
+                filtered = [
+                    v for v in vessels_db.values()
+                    if min_lat_f <= v.get("lat", -999) <= max_lat_f and min_lon_f <= v.get("lon", -999) <= max_lon_f
+                ]
+                if limit > 0:
+                    filtered = filtered[:limit]
+
             return web.json_response({
                 "vessels": filtered,
                 "total": len(vessels_db),
                 "in_view": len(filtered),
+                "source": db_store.status_label(),
                 "last_updated": time.time(),
             }, headers=CORS_HEADERS)
         except ValueError:
@@ -412,6 +467,43 @@ async def handle_get_vessel_by_mmsi(request):
     if v:
         return web.json_response(v, headers=CORS_HEADERS)
     return web.json_response({"error": "Not found"}, status=404, headers=CORS_HEADERS)
+
+
+async def handle_get_vessel_track(request):
+    """Return multi-day historical voyage trail from Supabase PostGIS (or RAM track fallback)."""
+    try:
+        mmsi = int(request.match_info.get("mmsi", 0))
+    except (ValueError, TypeError):
+        return web.json_response({"error": "Invalid MMSI"}, status=400, headers=CORS_HEADERS)
+
+    try:
+        hours = int(request.query.get("hours", 48))
+    except (ValueError, TypeError):
+        hours = 48
+
+    history = None
+    if db_store.enabled:
+        history = await db_store.query_vessel_track(mmsi, hours=hours)
+
+    if history:
+        track = [[pt["lat"], pt["lon"]] for pt in history]
+        return web.json_response({
+            "mmsi": mmsi,
+            "hours": hours,
+            "track": track,
+            "history": history,
+            "source": db_store.status_label(),
+        }, headers=CORS_HEADERS)
+
+    v = vessels_db.get(mmsi)
+    mem_track = v.get("track", []) if v else []
+    return web.json_response({
+        "mmsi": mmsi,
+        "hours": hours,
+        "track": mem_track,
+        "history": [],
+        "source": "memory",
+    }, headers=CORS_HEADERS)
 
 
 photo_cache = {}
@@ -539,12 +631,32 @@ async def websocket_handler(request):
             if msg.type == WSMsgType.TEXT:
                 try:
                     payload = json.loads(msg.data)
-                    if payload.get("type") == "PING":
+                    msg_kind = payload.get("type")
+                    if msg_kind == "PING":
                         await ws.send_str(json.dumps({"type": "PONG", "ts": time.time()}))
+                    elif msg_kind == "VIEWPORT":
+                        try:
+                            min_lat = float(payload.get("minLat"))
+                            max_lat = float(payload.get("maxLat"))
+                            min_lon = float(payload.get("minLon"))
+                            max_lon = float(payload.get("maxLon"))
+                            if (max_lon - min_lon) >= 170.0 or min_lon > max_lon:
+                                client_viewports.pop(ws, None)
+                            else:
+                                pad = 1.5
+                                client_viewports[ws] = (
+                                    max(-90.0, min_lat - pad),
+                                    min(90.0, max_lat + pad),
+                                    max(-180.0, min_lon - pad),
+                                    min(180.0, max_lon + pad),
+                                )
+                        except (TypeError, ValueError):
+                            client_viewports.pop(ws, None)
                 except Exception:
                     pass
     finally:
         connected_clients.discard(ws)
+        client_viewports.pop(ws, None)
         logger.info("Client disconnected. Remaining clients: %d", len(connected_clients))
     return ws
 
@@ -557,6 +669,7 @@ def create_app():
     app.router.add_get("/api/vessels", handle_get_vessels)
     app.router.add_get("/api/great-lakes", handle_get_great_lakes)
     app.router.add_get("/api/vessel/{mmsi}", handle_get_vessel_by_mmsi)
+    app.router.add_get("/api/vessel/{mmsi}/track", handle_get_vessel_track)
     app.router.add_get("/api/vessel-photo", handle_get_vessel_photo)
     app.router.add_get("/api/stats", handle_get_stats)
     app.router.add_get("/api/alerts", handle_get_alerts)
@@ -569,12 +682,33 @@ def create_app():
         if os.path.exists(assets_dir):
             app.router.add_static("/assets", path=assets_dir, name="assets")
 
+    async def init_db_background(app_instance):
+        if not DATABASE_URL:
+            return
+        ok = await db_store.init(DATABASE_URL)
+        if not ok:
+            return
+        restored = await db_store.load_fleet(max_rows=25000)
+        restored_new = 0
+        for mmsi, dv in restored.items():
+            cur = vessels_db.get(mmsi)
+            if cur is None or normalize_ts(dv.get("last_updated")) >= normalize_ts(cur.get("last_updated")):
+                vessels_db[mmsi] = dv
+                update_batch[mmsi] = dv
+                restored_new += 1
+        seed_legends_into_fleet(vessels_db)
+        await db_store.seed_missing(vessels_db)
+        logger.info("Merged %d persistent DB vessels into live fleet (Total RAM: %d).", restored_new, len(vessels_db))
+        app_instance["bg_tasks"].append(asyncio.create_task(db_flush_worker()))
+        app_instance["bg_tasks"].append(asyncio.create_task(db_prune_worker()))
+
     async def start_background_tasks(app_instance):
         logger.info("Starting background tasks: Global AISStream, Dedicated Great Lakes AISStream, Broadcaster")
         tasks = [
             asyncio.create_task(aisstream_worker(SUBSCRIPTION_BOXES, "Global")),
             asyncio.create_task(aisstream_worker(GREAT_LAKES_BOXES, "Great Lakes")),
             asyncio.create_task(batch_broadcast_worker()),
+            asyncio.create_task(init_db_background(app_instance)),
         ]
         if VESSELFINDER_API_KEY:
             tasks.append(asyncio.create_task(vesselfinder_api_worker()))
@@ -588,6 +722,9 @@ def create_app():
                 await task
             except asyncio.CancelledError:
                 pass
+        if db_store.enabled:
+            await db_store.flush_dirty(vessels_db)
+            await db_store.close()
 
     app.on_startup.append(start_background_tasks)
     app.on_cleanup.append(cleanup_background_tasks)
