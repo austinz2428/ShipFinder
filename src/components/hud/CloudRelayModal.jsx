@@ -1,209 +1,172 @@
-import React, { useState, useEffect } from 'react';
-import { X, Server, Wifi, WifiOff, CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { X, Radio, Wifi, WifiOff, RefreshCw, Ship, Anchor, Clock } from 'lucide-react';
 import { aisClient } from '../../services/aisClient';
 
-export default function CloudRelayModal({ isOpen, onClose, feedMode, latency, relayUrl }) {
-  const [urlInput, setUrlInput] = useState('');
-  const [testState, setTestState] = useState(null); // 'testing' | 'success' | 'error' | null
-  const [testDetails, setTestDetails] = useState('');
+function formatSyncAge(lastSyncTime) {
+  if (!lastSyncTime) return 'Just now';
+  const ts = typeof lastSyncTime === 'number'
+    ? (lastSyncTime > 1e11 ? lastSyncTime : lastSyncTime * 1000)
+    : new Date(lastSyncTime).getTime();
+  if (!Number.isFinite(ts) || ts <= 0) return 'Recent';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 15) return 'Just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  return `${Math.floor(diffMin / 60)}h ago`;
+}
 
+export default function CloudRelayModal({
+  isOpen,
+  onClose,
+  feedMode,
+  latency = 0,
+  vesselCount = 0,
+  greatLakesCount = 0,
+  lastSyncTime = null
+}) {
   useEffect(() => {
-    if (isOpen) {
-      setUrlInput(relayUrl || window.localStorage.getItem('shipfinder_relay_url') || 'https://shipfinder-relay.onrender.com');
-      setTestState(null);
-      setTestDetails('');
-    }
-  }, [isOpen, relayUrl]);
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const isLive = feedMode === 'LIVE_RELAY';
   const isConnecting = feedMode === 'CONNECTING';
 
-  const handleTestConnection = async () => {
-    if (!urlInput.trim()) {
-      setTestState('error');
-      setTestDetails('Please enter a valid URL (e.g. https://shipfinder-relay.onrender.com or localhost:8080)');
-      return;
-    }
-
-    setTestState('testing');
-    setTestDetails('Testing connection to cloud relay...');
-
-    let httpUrl = urlInput.trim();
-    if (httpUrl.startsWith('ws://')) httpUrl = httpUrl.replace('ws://', 'http://');
-    if (httpUrl.startsWith('wss://')) httpUrl = httpUrl.replace('wss://', 'https://');
-    if (!httpUrl.startsWith('http://') && !httpUrl.startsWith('https://')) {
-      httpUrl = `https://${httpUrl}`;
-    }
-    httpUrl = httpUrl.replace(/\/ws\/?$/, '').replace(/\/+$/, '');
-
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(`${httpUrl}/health`, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        setTestState('success');
-        setTestDetails(`Online! Tracked Fleet: ${data.tracked_vessels?.toLocaleString() || 'Active'} | Uptime: ${data.uptime_seconds || 0}s`);
-      } else {
-        setTestState('error');
-        setTestDetails(`Server returned HTTP ${res.status}. Ensure server.py is running.`);
+  const statusConfig = isLive
+    ? {
+        boxClass: 'bg-green-950/40 border-green-500/40 text-green-300',
+        badgeClass: 'bg-green-500/20 text-green-300',
+        badgeText: 'LIVE',
+        title: 'Live Ship Updates Active',
+        description: 'Ship locations and movement trails are updating automatically as signals arrive.',
+        Icon: Wifi,
+        iconClass: 'text-green-400 animate-pulse',
       }
-    } catch (err) {
-      setTestState('error');
-      setTestDetails(`Could not reach ${httpUrl}. (If using Render free tier, the first wake-up request may take ~45s)`);
-    }
-  };
+    : isConnecting
+    ? {
+        boxClass: 'bg-amber-950/40 border-amber-500/40 text-amber-300',
+        badgeClass: 'bg-amber-500/20 text-amber-300 animate-pulse',
+        badgeText: 'WAKING UP',
+        title: 'Connecting to Live Feed...',
+        description: 'First connection can take 30–50 seconds while the server wakes up. Recent ship positions are shown in the meantime.',
+        Icon: Wifi,
+        iconClass: 'text-amber-400 animate-pulse',
+      }
+    : {
+        boxClass: 'bg-gray-800/40 border-gray-600/40 text-gray-300',
+        badgeClass: 'bg-gray-700/60 text-gray-300',
+        badgeText: 'SAVED',
+        title: 'Showing Saved Positions',
+        description: 'Displaying the most recent saved fleet positions (updated every 15 minutes). Click Reconnect below to resume live tracking.',
+        Icon: WifiOff,
+        iconClass: 'text-gray-400',
+      };
 
-  const handleApply = () => {
-    if (!urlInput.trim()) {
-      aisClient.disconnectCloudRelay();
-      onClose();
-      return;
-    }
-    aisClient.connectCloudRelay(urlInput.trim());
-    onClose();
-  };
+  const StatusIcon = statusConfig.Icon;
 
-  const handleDisconnect = () => {
-    aisClient.disconnectCloudRelay();
-    setUrlInput('');
-    setTestState(null);
+  const handleReconnect = () => {
+    aisClient.connectCloudRelay();
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs font-mono text-xs p-4 select-none animate-in fade-in duration-150">
-      <div className="bg-[#1a1e27] text-[#e0e4ec] border border-tactical-borderDark/80 rounded-lg shadow-2xl w-full max-w-lg overflow-hidden flex flex-col">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs font-mono text-xs p-4 select-none animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[#1a1e27] text-[#e0e4ec] border border-tactical-borderDark/80 rounded-lg shadow-2xl w-full max-w-md overflow-hidden flex flex-col"
+      >
         {/* Header */}
         <div className="bg-[#14171f] px-4 py-3 border-b border-tactical-borderDark/60 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Server className="w-4 h-4 text-tactical-orange" />
-            <span className="font-bold tracking-wider text-sm text-white">24/7 LIVE CLOUD RELAY</span>
+            <Radio className="w-4 h-4 text-tactical-orange" />
+            <span className="font-bold tracking-wider text-sm text-white">CONNECTION STATUS</span>
           </div>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-white p-1 rounded hover:bg-white/10 transition-colors"
+            aria-label="Close connection status"
+            className="text-gray-400 hover:text-white p-1 rounded hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-4 flex flex-col gap-4 max-h-[80vh] overflow-y-auto">
-          {/* Status Banner */}
-          <div className={`p-3 rounded border flex items-center justify-between ${
-            isLive
-              ? 'bg-green-950/40 border-green-500/40 text-green-300'
-              : isConnecting
-              ? 'bg-amber-950/40 border-amber-500/40 text-amber-300'
-              : 'bg-gray-800/40 border-gray-600/40 text-gray-300'
-          }`}>
-            <div className="flex items-center gap-2.5">
-              {isLive ? (
-                <Wifi className="w-4 h-4 text-green-400 animate-pulse" />
-              ) : isConnecting ? (
-                <Wifi className="w-4 h-4 text-amber-400 animate-ping" />
-              ) : (
-                <WifiOff className="w-4 h-4 text-gray-400" />
-              )}
+        {/* Body */}
+        <div className="p-4 flex flex-col gap-3.5">
+          {/* Plain-English Status Banner */}
+          <div className={`p-3 rounded border flex items-start justify-between gap-3 ${statusConfig.boxClass}`}>
+            <div className="flex items-start gap-2.5 min-w-0">
+              <StatusIcon className={`w-4 h-4 shrink-0 mt-0.5 ${statusConfig.iconClass}`} />
               <div>
-                <div className="font-bold text-xs">
-                  {isLive
-                    ? '🟢 LIVE WEBSOCKET STREAM ACTIVE'
-                    : isConnecting
-                    ? '🟡 AUTO-CONNECTING TO LIVE STREAM...'
-                    : '⚪ STATIC BATCH (15M CRON FEED)'}
-                </div>
-                <div className="text-[10px] opacity-80 mt-0.5">
-                  {isLive
-                    ? `Connected to ${relayUrl || 'cloud relay'} · Latency: ${latency}ms`
-                    : isConnecting
-                    ? `Connecting to ${relayUrl || 'https://shipfinder-relay.onrender.com'}. Auto-handshake in progress...`
-                    : 'Serving GitHub Actions periodic static snapshots'}
+                <div className="font-bold text-xs">{statusConfig.title}</div>
+                <div className="text-[11px] opacity-85 mt-1 leading-relaxed">
+                  {statusConfig.description}
                 </div>
               </div>
             </div>
-            {isLive ? (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-green-500/20 text-green-300">
-                0s DELAY
-              </span>
-            ) : isConnecting ? (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 animate-pulse">
-                AUTO-CONNECTING
-              </span>
-            ) : null}
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${statusConfig.badgeClass}`}>
+              {statusConfig.badgeText}
+            </span>
           </div>
 
-          {/* Configuration Input */}
-          <div className="flex flex-col gap-1.5">
-            <label className="text-[11px] font-semibold text-gray-300 flex items-center justify-between">
-              <span>CLOUD RELAY URL (RENDER / RAILWAY / LOCALHOST)</span>
-              <span className="text-[10px] text-gray-400">HTTPS or WSS</span>
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="https://shipfinder-relay.onrender.com or localhost:8080"
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                className="flex-1 bg-[#101218] border border-gray-700 rounded px-3 py-1.5 text-xs text-white placeholder:text-gray-500 outline-none focus:border-tactical-orange font-mono"
-              />
-              <button
-                onClick={handleTestConnection}
-                disabled={testState === 'testing'}
-                className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-white rounded font-semibold text-[11px] border border-gray-600 transition-colors cursor-pointer"
-              >
-                {testState === 'testing' ? 'Testing...' : 'Test'}
-              </button>
+          {/* Live Fleet Summary Cards */}
+          <div className="grid grid-cols-3 gap-2">
+            <div className="bg-[#12151c] border border-gray-800 rounded p-2.5">
+              <div className="flex items-center gap-1 text-[10px] text-gray-400 mb-1">
+                <Ship className="w-3 h-3 text-tactical-orange" />
+                <span>SHIPS SHOWN</span>
+              </div>
+              <div className="text-sm font-bold text-white">
+                {vesselCount.toLocaleString()}
+              </div>
             </div>
 
-            {/* Test feedback */}
-            {testState === 'success' && (
-              <div className="flex items-center gap-1.5 text-green-400 text-[11px] mt-1 bg-green-950/20 p-2 rounded border border-green-800/40">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span>{testDetails}</span>
+            <div className="bg-[#12151c] border border-gray-800 rounded p-2.5">
+              <div className="flex items-center gap-1 text-[10px] text-gray-400 mb-1">
+                <Anchor className="w-3 h-3 text-sky-400" />
+                <span>GREAT LAKES</span>
               </div>
-            )}
-            {testState === 'error' && (
-              <div className="flex items-center gap-1.5 text-red-400 text-[11px] mt-1 bg-red-950/20 p-2 rounded border border-red-800/40">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{testDetails}</span>
+              <div className="text-sm font-bold text-white">
+                {greatLakesCount.toLocaleString()}
               </div>
-            )}
+            </div>
+
+            <div className="bg-[#12151c] border border-gray-800 rounded p-2.5">
+              <div className="flex items-center gap-1 text-[10px] text-gray-400 mb-1">
+                <Clock className="w-3 h-3 text-emerald-400" />
+                <span>{isLive ? 'RESPONSE' : 'UPDATED'}</span>
+              </div>
+              <div className="text-sm font-bold text-white">
+                {isLive ? `${latency} ms` : formatSyncAge(lastSyncTime)}
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="bg-[#14171f] px-4 py-3 border-t border-tactical-borderDark/60 flex items-center justify-between">
-          {isLive ? (
-            <button
-              onClick={handleDisconnect}
-              className="text-red-400 hover:text-red-300 text-[11px] font-semibold cursor-pointer"
-            >
-              Disconnect (Revert to Cron)
-            </button>
-          ) : (
-            <span className="text-[10px] text-gray-500">Static fallback is active</span>
-          )}
-
-          <div className="flex gap-2">
-            <button
-              onClick={onClose}
-              className="px-3 py-1.5 rounded text-[11px] text-gray-300 hover:text-white bg-gray-800 hover:bg-gray-700 transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleApply}
-              className="px-4 py-1.5 rounded text-[11px] font-bold text-white bg-tactical-orange hover:bg-[#e03d07] shadow-sm transition-all cursor-pointer"
-            >
-              {isLive ? 'Save & Reconnect' : isConnecting ? 'Connecting Live...' : 'Connect Live Stream'}
-            </button>
-          </div>
+        <div className="bg-[#14171f] px-4 py-3 border-t border-tactical-borderDark/60 flex items-center justify-end gap-2">
+          <button
+            onClick={onClose}
+            className="px-3 py-1.5 rounded text-[11px] text-gray-300 hover:text-white bg-gray-800 hover:bg-gray-700 transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+          <button
+            onClick={handleReconnect}
+            className="flex items-center gap-1.5 px-4 py-1.5 rounded text-[11px] font-bold text-white bg-tactical-orange hover:bg-[#e03d07] shadow-sm transition-all cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isConnecting ? 'animate-spin' : ''}`} />
+            <span>{isLive ? 'Refresh Feed' : isConnecting ? 'Retry Connection' : 'Reconnect Live Feed'}</span>
+          </button>
         </div>
       </div>
     </div>
