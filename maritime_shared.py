@@ -1,7 +1,12 @@
 """Shared maritime geography, AIS parsing, and Great Lakes fleet constants."""
 
 from datetime import datetime, timezone
+import json
+import os
 import time
+import urllib.request
+
+DEFAULT_PAGES_SEED_URL = "https://austinz2428.github.io/ShipFinder/vessels.json"
 
 NAV_STATUS_MAP = {
     0: "Underway using engine",
@@ -237,13 +242,18 @@ GREAT_LAKES_SPECS = {entry["mmsi"]: entry for entry in GREAT_LAKES_LEGENDS}
 
 
 def normalize_ts(ts):
-    """Normalize epoch timestamp to float seconds."""
+    """Normalize epoch or ISO-8601 timestamp to float seconds."""
     if not ts:
         return 0.0
     try:
         val = float(ts)
         return val / 1000.0 if val > 1e11 else val
     except (ValueError, TypeError):
+        if isinstance(ts, str):
+            try:
+                return datetime.fromisoformat(ts.strip().replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                return 0.0
         return 0.0
 
 
@@ -656,3 +666,98 @@ def process_ais_payload(data, vessels_db, update_batch=None):
         update_batch[mmsi] = v
 
     return mmsi
+
+
+_SKIP_PLACEHOLDER_PREFIXES = ("YACHT-", "TUG RIVER-", "ATLANTIC-", "CARGO-", "VESSEL-3000")
+
+
+def clean_track(raw_track):
+    """Validate and bound GPS breadcrumb track points (max 20 points)."""
+    if not isinstance(raw_track, list):
+        return None
+    cleaned = []
+    for pt in raw_track[-20:]:
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2 and is_valid_coord(pt[0], pt[1]):
+            cleaned.append([round(float(pt[0]), 5), round(float(pt[1]), 5)])
+    return cleaned or None
+
+
+def _parse_snapshot_payload(raw):
+    """Extract validated fleet dict and newest timestamp from parsed JSON."""
+    parsed = {}
+    top_ts = normalize_ts(raw.get("last_updated")) if isinstance(raw, dict) else 0.0
+    max_ts = top_ts
+    vlist = raw.get("vessels", []) if isinstance(raw, dict) else raw
+    if not isinstance(vlist, list):
+        return parsed, 0.0
+
+    now_ts = time.time()
+    for v in vlist:
+        if not isinstance(v, dict):
+            continue
+        mmsi = v.get("mmsi")
+        lat = v.get("lat")
+        lon = v.get("lon")
+        name = (v.get("name") or "").upper()
+        if not mmsi or not is_valid_coord(lat, lon):
+            continue
+        if name.startswith(_SKIP_PLACEHOLDER_PREFIXES):
+            continue
+        try:
+            mmsi_int = int(mmsi)
+        except (ValueError, TypeError):
+            continue
+        if "last_updated" not in v:
+            v["last_updated"] = top_ts or now_ts
+        v_ts = normalize_ts(v.get("last_updated"))
+        if v_ts > max_ts:
+            max_ts = v_ts
+        parsed[mmsi_int] = v
+    return parsed, max_ts
+
+
+def load_seed_snapshot(local_paths=None, remote_url=None, logger=None):
+    """Load freshest fleet snapshot from Pages URL or local disk, plus GL legends."""
+    local_fleet, local_ts, local_label = {}, 0.0, None
+    for path in local_paths or ():
+        if not path or not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            parsed, ts = _parse_snapshot_payload(raw)
+            if parsed:
+                local_fleet, local_ts, local_label = parsed, ts, os.path.basename(path)
+                break
+        except Exception as e:
+            if logger:
+                logger.warning("Error loading local snapshot %s: %s", path, e)
+
+    remote_fleet, remote_ts = {}, 0.0
+    seed_url = (remote_url or "").strip()
+    if seed_url:
+        try:
+            req = urllib.request.Request(seed_url, headers={"User-Agent": "ShipFinderSeed/1.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                if resp.status == 200:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                    remote_fleet, remote_ts = _parse_snapshot_payload(raw)
+        except Exception as e:
+            if logger:
+                logger.info("Remote seed %s unavailable (%s); using local snapshot.", seed_url, e)
+
+    use_remote = len(remote_fleet) >= 1000 and (len(local_fleet) < 1000 or remote_ts >= local_ts)
+    if use_remote:
+        fleet = remote_fleet
+        source_desc = f"remote Pages snapshot ({seed_url})"
+    elif local_fleet:
+        fleet = local_fleet
+        source_desc = f"local snapshot {local_label}"
+    else:
+        fleet = remote_fleet
+        source_desc = f"remote snapshot ({seed_url})" if remote_fleet else "empty seed"
+
+    if logger:
+        logger.info("Loaded %d genuine vessels from %s", len(fleet), source_desc)
+    seed_legends_into_fleet(fleet)
+    return fleet
