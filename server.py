@@ -8,6 +8,7 @@ import urllib.request
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 from maritime_shared import (
+    DEFAULT_PAGES_SEED_URL,
     GREAT_LAKES_BOXES,
     NAV_STATUS_MAP,
     SUBSCRIPTION_BOXES,
@@ -16,10 +17,10 @@ from maritime_shared import (
     get_country_from_mmsi,
     is_great_lakes_vessel,
     is_valid_coord,
+    load_seed_snapshot,
     map_ship_type,
     normalize_ts,
     process_ais_payload,
-    seed_legends_into_fleet,
 )
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
@@ -33,6 +34,7 @@ AISSTREAM_URL = "wss://stream.aisstream.io/v0/stream"
 VESSELFINDER_API_KEY = os.environ.get("VESSELFINDER_API_KEY", "").strip()
 VESSELFINDER_POLL_SECONDS = int(os.environ.get("VESSELFINDER_POLL_SECONDS", "120"))
 MAX_VESSEL_AGE_DAYS = int(os.environ.get("AIS_MAX_AGE_DAYS", "7"))
+PAGES_SEED_URL = os.environ.get("SHIPFINDER_SEED_URL", DEFAULT_PAGES_SEED_URL).strip()
 
 START_TIME = time.time()
 vessels_db = {}
@@ -119,39 +121,16 @@ def get_active_alerts():
 
 
 def init_global_fleet():
-    fleet = {}
     base_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = [
         os.path.join(base_dir, "public", "vessels.json"),
         os.path.join(base_dir, "public", "fleet_snapshot.json"),
     ]
-    skip_prefixes = ("YACHT-", "TUG RIVER-", "ATLANTIC-", "CARGO-", "VESSEL-3000")
-
-    for c in candidates:
-        if os.path.exists(c):
-            try:
-                with open(c, "r", encoding="utf-8") as f:
-                    raw = json.load(f)
-                vlist = raw.get("vessels", []) if isinstance(raw, dict) else raw
-                if isinstance(vlist, list):
-                    for v in vlist:
-                        mmsi = v.get("mmsi")
-                        lat = v.get("lat")
-                        lon = v.get("lon")
-                        name = (v.get("name") or "").upper()
-                        if not mmsi or not is_valid_coord(lat, lon):
-                            continue
-                        if name.startswith(skip_prefixes):
-                            continue
-                        if "last_updated" not in v:
-                            v["last_updated"] = time.time()
-                        fleet[int(mmsi)] = v
-                logger.info("Loaded %d genuine vessels from snapshot %s", len(fleet), os.path.basename(c))
-                break
-            except Exception as e:
-                logger.warning("Error loading snapshot %s: %s", c, e)
-
-    seed_legends_into_fleet(fleet)
+    fleet = load_seed_snapshot(
+        local_paths=candidates,
+        remote_url=PAGES_SEED_URL,
+        logger=logger,
+    )
 
     # Prune old non-protected records on boot when enough recent vessels are available
     cutoff = time.time() - (MAX_VESSEL_AGE_DAYS * 86400)

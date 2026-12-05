@@ -3,7 +3,7 @@
 ShipFinder // Scheduled AISStream Ingest Script
 Runs in GitHub Actions (every 15 mins) or locally.
 Connects securely to AISStream for 35-45 seconds, grabs live positions,
-merges with existing fleet, and generates static public/vessels.json and public/vessels.geojson.
+merges with existing fleet, and generates static public/vessels.json.
 """
 
 import asyncio
@@ -19,14 +19,16 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from maritime_shared import (  # noqa: E402
+    DEFAULT_PAGES_SEED_URL,
     GREAT_LAKES_BOXES,
     SUBSCRIPTION_BOXES,
     apply_gl_spec_enrichment,
+    clean_track,
     detect_strait_or_lake,
     is_valid_coord,
+    load_seed_snapshot,
     normalize_ts,
     process_ais_payload,
-    seed_legends_into_fleet,
 )
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
@@ -39,6 +41,7 @@ DEFAULT_RELAY_URL = "https://shipfinder-relay.onrender.com"
 # Grab API key from GitHub Secret / Environment Variable
 API_KEY = os.environ.get("AISSTREAM_API_KEY", "").strip() or DEFAULT_FALLBACK_KEY
 RELAY_URL = os.environ.get("SHIPFINDER_RELAY_URL", DEFAULT_RELAY_URL).strip().rstrip("/")
+PAGES_SEED_URL = os.environ.get("SHIPFINDER_SEED_URL", DEFAULT_PAGES_SEED_URL).strip()
 
 # Duration to listen to AISStream WebSocket (in seconds)
 LISTEN_DURATION_SECONDS = int(os.environ.get("AIS_LISTEN_SECONDS", "45"))
@@ -47,45 +50,15 @@ MAX_VESSEL_AGE_DAYS = int(os.environ.get("AIS_MAX_AGE_DAYS", "7"))
 
 OUTPUT_DIR = os.path.join(ROOT_DIR, "public")
 JSON_OUTPUT = os.path.join(OUTPUT_DIR, "vessels.json")
-GEOJSON_OUTPUT = os.path.join(OUTPUT_DIR, "vessels.geojson")
 SNAPSHOT_FALLBACK = os.path.join(OUTPUT_DIR, "fleet_snapshot.json")
 
 
 def load_existing_fleet():
-    fleet = {}
-    source_file = None
-
-    if os.path.exists(JSON_OUTPUT):
-        source_file = JSON_OUTPUT
-    elif os.path.exists(SNAPSHOT_FALLBACK):
-        source_file = SNAPSHOT_FALLBACK
-
-    skip_prefixes = ("YACHT-", "TUG RIVER-", "ATLANTIC-", "CARGO-", "VESSEL-3000")
-
-    if source_file:
-        try:
-            with open(source_file, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            vessels_list = raw.get("vessels", []) if isinstance(raw, dict) else raw
-            if isinstance(vessels_list, list):
-                for v in vessels_list:
-                    mmsi = v.get("mmsi")
-                    lat = v.get("lat")
-                    lon = v.get("lon")
-                    name = (v.get("name") or "").upper()
-                    if not mmsi or not is_valid_coord(lat, lon):
-                        continue
-                    if name.startswith(skip_prefixes):
-                        continue
-                    if "last_updated" not in v:
-                        v["last_updated"] = time.time()
-                    fleet[int(mmsi)] = v
-            logger.info("Loaded %d genuine vessels from %s", len(fleet), os.path.basename(source_file))
-        except Exception as e:
-            logger.warning("Could not read %s: %s", source_file, e)
-
-    seed_legends_into_fleet(fleet)
-    return fleet
+    return load_seed_snapshot(
+        local_paths=[JSON_OUTPUT, SNAPSHOT_FALLBACK],
+        remote_url=PAGES_SEED_URL,
+        logger=logger,
+    )
 
 
 async def _listen_ais_boxes(fleet, boxes, label="Global"):
@@ -174,17 +147,6 @@ async def fetch_ais_stream(fleet):
     return g_msgs + gl_msgs, len(all_updated)
 
 
-def _clean_track(raw_track):
-    """Validate and bound GPS breadcrumb track points (max 20 points)."""
-    if not isinstance(raw_track, list):
-        return None
-    cleaned = []
-    for pt in raw_track[-20:]:
-        if isinstance(pt, (list, tuple)) and len(pt) >= 2 and is_valid_coord(pt[0], pt[1]):
-            cleaned.append([round(float(pt[0]), 5), round(float(pt[1]), 5)])
-    return cleaned or None
-
-
 async def sync_from_relay(fleet, wait_if_sleeping=True):
     """Pull recent (<24h) live positions and GPS trails from the cloud relay."""
     if not RELAY_URL:
@@ -254,8 +216,8 @@ async def sync_from_relay(fleet, wait_if_sleeping=True):
 
                 existing = fleet.get(mmsi)
                 existing_ts = normalize_ts(existing.get("last_updated")) if existing else 0.0
-                rv_track = _clean_track(rv.get("track"))
-                ex_track = _clean_track(existing.get("track")) if existing else None
+                rv_track = clean_track(rv.get("track"))
+                ex_track = clean_track(existing.get("track")) if existing else None
 
                 has_newer_pos = existing is None or r_ts > existing_ts + 1.0
                 has_richer_track = rv_track is not None and len(rv_track) > len(ex_track or [])
@@ -352,7 +314,7 @@ def save_fleet(fleet):
             vessel_obj["imo"] = v["imo"]
         if v.get("call_sign"):
             vessel_obj["call_sign"] = v["call_sign"]
-        cleaned_track = _clean_track(v.get("track"))
+        cleaned_track = clean_track(v.get("track"))
         if cleaned_track:
             vessel_obj["track"] = cleaned_track
         vessels_list.append(vessel_obj)
@@ -366,45 +328,6 @@ def save_fleet(fleet):
         json.dump(output_data, f)
     logger.info("Wrote %d vessels to %s (Size: %.2f MB)",
                 len(vessels_list), JSON_OUTPUT, os.path.getsize(JSON_OUTPUT) / (1024 * 1024))
-
-    geojson_features = []
-    for v in vessels_list:
-        geojson_features.append({
-            "type": "Feature",
-            "geometry": {
-                "type": "Point",
-                "coordinates": [v["lon"], v["lat"]],
-            },
-            "properties": {
-                "mmsi": v["mmsi"],
-                "name": v["name"],
-                "sog": v["sog"],
-                "cog": v["cog"],
-                "heading": v["heading"],
-                "type": v["type"],
-                "flag": v["flag"],
-                "length": v["length"],
-                "width": v["width"],
-                "draft": v["draft"],
-                "destination": v["destination"],
-                "strait": v["strait"],
-                "lake": v.get("lake"),
-                "rank": v.get("rank"),
-                "nav_status": v.get("nav_status"),
-                "time_utc": v.get("time_utc"),
-                "last_updated": v.get("last_updated"),
-            },
-        })
-
-    geojson_data = {
-        "type": "FeatureCollection",
-        "last_updated": now_iso,
-        "features": geojson_features,
-    }
-    with open(GEOJSON_OUTPUT, "w", encoding="utf-8") as f:
-        json.dump(geojson_data, f)
-    logger.info("Wrote %d features to %s (Size: %.2f MB)",
-                len(geojson_features), GEOJSON_OUTPUT, os.path.getsize(GEOJSON_OUTPUT) / (1024 * 1024))
 
 
 async def main():

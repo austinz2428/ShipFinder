@@ -23,8 +23,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -42,15 +40,9 @@ jobs:
           AIS_CONNECT_TIMEOUT: "45"
           AIS_MAX_AGE_DAYS: "7"
           SHIPFINDER_RELAY_URL: "https://shipfinder-relay.onrender.com"
+          SHIPFINDER_SEED_URL: "https://austinz2428.github.io/ShipFinder/vessels.json"
           AIS_STRICT_FAIL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
         run: python scripts/update_ais.py
-
-      - name: Commit updated vessels dataset
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add public/vessels.json public/vessels.geojson
-          git diff --staged --quiet || (git commit -m "chore(ais): auto-sync live vessel positions [skip ci]" && git push origin main)
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -69,6 +61,7 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
+          force_orphan: true
 
       - name: Upload artifact for GitHub Pages
         uses: actions/upload-pages-artifact@v3
