@@ -2,8 +2,8 @@ name: Scheduled AIS Sync & GitHub Pages Deployment
 
 on:
   schedule:
-    # Runs every 15 minutes to ingest latest live positions from AISStream
-    - cron: "*/15 * * * *"
+    # Off-peak schedule (:07, :27, :47) avoids GitHub top-of-hour cron throttling
+    - cron: "7,27,47 * * * *"
   push:
     branches: ["main", "master"]
   workflow_dispatch:
@@ -33,12 +33,13 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Ingest live positions from AISStream (with Cloud Relay fallback)
-        timeout-minutes: 4
+        timeout-minutes: 6
         env:
           AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
-          AIS_LISTEN_SECONDS: "45"
+          AIS_LISTEN_SECONDS: "120"
           AIS_CONNECT_TIMEOUT: "45"
-          AIS_MAX_AGE_DAYS: "7"
+          AIS_MAX_AGE_HOURS: "36"
+          AIS_GL_MAX_AGE_HOURS: "24"
           SHIPFINDER_RELAY_URL: "https://shipfinder-relay.onrender.com"
           SHIPFINDER_SEED_URL: "https://austinz2428.github.io/ShipFinder/vessels.json"
           AIS_STRICT_FAIL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}

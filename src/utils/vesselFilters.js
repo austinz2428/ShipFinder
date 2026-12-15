@@ -50,3 +50,48 @@ export function getPingAge(v, { compact = false } = {}) {
   const days = Math.floor(diffSec / 86400);
   return { label: compact ? `${days}d` : `${days}d ago`, isRecent: false };
 }
+
+/**
+ * Return true if the vessel reported within the given maximum age window (ms).
+ */
+export function isRecentVessel(v, maxAgeMs = 3600000, now = Date.now()) {
+  const ts = getVesselTimestampMs(v);
+  return Boolean(ts && (now - ts) <= maxAgeMs);
+}
+
+/**
+ * Choose the best initial vessel to focus on page load (prefer live moving Great Lakes traffic).
+ */
+export function pickBestInitialVessel(vessels, now = Date.now()) {
+  if (!Array.isArray(vessels) || vessels.length === 0) return null;
+
+  let best = null;
+  let bestScore = -1;
+
+  for (const v of vessels) {
+    if (!v || !v.mmsi) continue;
+    const ts = getVesselTimestampMs(v) || 0;
+    const ageMs = ts ? Math.max(0, now - ts) : Number.MAX_SAFE_INTEGER;
+    const isGL = isGreatLakesVessel(v);
+    const isMoving = (v.sog || 0) >= 0.5;
+
+    let tier = 0;
+    if (isGL && ageMs <= 1800000 && isMoving) tier = 6;       // Live (<30m) moving GL ship
+    else if (isGL && ageMs <= 1800000) tier = 5;               // Live (<30m) GL ship
+    else if (isGL && ageMs <= 86400000 && isMoving) tier = 4;  // Today (<24h) moving GL ship
+    else if (ageMs <= 1800000 && isMoving) tier = 3;           // Live (<30m) moving global ship
+    else if (isGL && ageMs <= 86400000) tier = 2;              // Today (<24h) GL ship
+    else if (ageMs <= 86400000) tier = 1;                      // Today global ship
+
+    const recencyBonus = ts ? Math.max(0, 1 - ageMs / (7 * 86400000)) : 0;
+    const speedBonus = Math.min(0.2, ((v.sog || 0) / 100));
+    const score = tier * 10 + recencyBonus + speedBonus;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = v;
+    }
+  }
+
+  return best || vessels[0];
+}

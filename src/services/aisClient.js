@@ -1,4 +1,5 @@
 import { INITIAL_VESSELS, INITIAL_ALERTS } from '../data/mockVessels';
+import { isGreatLakesVessel, getVesselTimestampMs } from '../utils/vesselFilters';
 
 const DEFAULT_RELAY_URL = 'https://shipfinder-relay.onrender.com';
 
@@ -139,30 +140,65 @@ class AISClientService {
   }
 
   _resolveTimestampMs(v, fallbackNow) {
-    let ts = v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : null;
-    if (!ts && v.time_utc) {
-      try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
+    return getVesselTimestampMs(v) || fallbackNow;
+  }
+
+  _pruneStaleFleet(now = Date.now()) {
+    if (this.vessels.size < 1500) return;
+    const glCutoff = now - 24 * 3600 * 1000;
+    const globalCutoff = now - 36 * 3600 * 1000;
+    let freshGl = 0;
+    let freshGlobal = 0;
+
+    for (const v of this.vessels.values()) {
+      const ts = getVesselTimestampMs(v) || 0;
+      if (isGreatLakesVessel(v)) {
+        if (ts >= glCutoff) freshGl++;
+      } else if (ts >= globalCutoff) {
+        freshGlobal++;
+      }
     }
-    return ts || fallbackNow;
+
+    if (freshGl >= 20 || freshGlobal >= 1200) {
+      for (const [mmsi, v] of this.vessels.entries()) {
+        const ts = getVesselTimestampMs(v) || 0;
+        if (isGreatLakesVessel(v)) {
+          if (freshGl >= 20 && ts < glCutoff) this.vessels.delete(mmsi);
+        } else if (freshGlobal >= 1200 && ts < globalCutoff) {
+          this.vessels.delete(mmsi);
+        }
+      }
+    }
   }
 
   _upsertVessels(list, mergeExisting = false, pruneStaleWhenFresh = false) {
     if (!Array.isArray(list) || list.length === 0) return 0;
     const now = Date.now();
-    const maxAgeMs = 7 * 86400 * 1000;
+    const glMaxAgeMs = 24 * 3600 * 1000;
+    const maxAgeMs = 36 * 3600 * 1000;
     let items = list;
 
     if (pruneStaleWhenFresh) {
-      const freshCount = list.reduce((acc, v) => {
-        if (!v || !v.mmsi) return acc;
-        const ts = this._resolveTimestampMs(v, now);
-        return acc + (now - ts <= maxAgeMs ? 1 : 0);
-      }, 0);
-      if (freshCount >= 2000) {
+      let freshGl = 0;
+      let freshGlobal = 0;
+      for (const v of list) {
+        if (!v || !v.mmsi) continue;
+        const ts = this._resolveTimestampMs(v, 0);
+        if (isGreatLakesVessel(v)) {
+          if (ts && now - ts <= glMaxAgeMs) freshGl++;
+        } else if (ts && now - ts <= maxAgeMs) {
+          freshGlobal++;
+        }
+      }
+
+      if (freshGlobal >= 1200 || freshGl >= 20) {
         items = list.filter(v => {
           if (!v || !v.mmsi) return false;
-          if (v.is_great_lakes || v.protected || v.rank) return true;
-          return (now - this._resolveTimestampMs(v, now)) <= maxAgeMs;
+          const ts = this._resolveTimestampMs(v, 0);
+          if (isGreatLakesVessel(v)) {
+            return freshGl < 20 || (ts > 0 && (now - ts) <= glMaxAgeMs);
+          }
+          return freshGlobal < 1200 || (ts > 0 && (now - ts) <= maxAgeMs);
         });
       }
     }
@@ -499,6 +535,7 @@ class AISClientService {
 
           if (msg.type === 'SNAPSHOT' && Array.isArray(msg.vessels)) {
             this._upsertVessels(msg.vessels, true, false);
+            this._pruneStaleFleet();
             if (msg.alerts && Array.isArray(msg.alerts) && msg.alerts.length > 0) {
               this.alerts = msg.alerts;
             } else {
@@ -508,6 +545,7 @@ class AISClientService {
             this.scheduleBatchNotify();
           } else if (msg.type === 'VESSEL_BATCH' && Array.isArray(msg.vessels)) {
             this._upsertVessels(msg.vessels, true, false);
+            this._pruneStaleFleet();
             this.detectFleetAlerts();
             this.hasPendingUpdates = true;
             this.scheduleBatchNotify();
@@ -624,11 +662,9 @@ class AISClientService {
 
         if (isMoored) continue;
 
-        // Only dead-reckon if the vessel has received an authentic AIS packet within the last 6 hours
-        const ts =
-          v.last_updated_ts ||
-          (v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : 0);
-        if (now - ts > 21600000) continue;
+        // Only dead-reckon ships actively reporting live within the last 30 minutes
+        const ts = getVesselTimestampMs(v) || 0;
+        if (!ts || now - ts > 1800000) continue;
 
         const heading =
           v.heading !== undefined && v.heading !== null && v.heading < 360

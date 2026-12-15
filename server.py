@@ -21,6 +21,7 @@ from maritime_shared import (
     map_ship_type,
     normalize_ts,
     process_ais_payload,
+    prune_stale_vessels,
 )
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
@@ -33,7 +34,8 @@ API_KEY = os.environ.get("AISSTREAM_API_KEY", "").strip() or DEFAULT_API_KEY
 AISSTREAM_URL = "wss://stream.aisstream.io/v0/stream"
 VESSELFINDER_API_KEY = os.environ.get("VESSELFINDER_API_KEY", "").strip()
 VESSELFINDER_POLL_SECONDS = int(os.environ.get("VESSELFINDER_POLL_SECONDS", "120"))
-MAX_VESSEL_AGE_DAYS = int(os.environ.get("AIS_MAX_AGE_DAYS", "7"))
+MAX_VESSEL_AGE_HOURS = int(os.environ.get("AIS_MAX_AGE_HOURS", str(int(os.environ.get("AIS_MAX_AGE_DAYS", "2")) * 18)))
+GL_MAX_AGE_HOURS = int(os.environ.get("AIS_GL_MAX_AGE_HOURS", "24"))
 PAGES_SEED_URL = os.environ.get("SHIPFINDER_SEED_URL", DEFAULT_PAGES_SEED_URL).strip()
 
 START_TIME = time.time()
@@ -131,29 +133,24 @@ def init_global_fleet():
         remote_url=PAGES_SEED_URL,
         logger=logger,
     )
-
-    # Prune old non-protected records on boot when enough recent vessels are available
-    cutoff = time.time() - (MAX_VESSEL_AGE_DAYS * 86400)
-    fresh = {k: v for k, v in fleet.items() if v.get("protected") or normalize_ts(v.get("last_updated")) >= cutoff}
-    if len(fresh) >= 2500:
-        pruned = len(fleet) - len(fresh)
-        if pruned > 0:
-            logger.info("Pruned %d stale (>%dd) snapshot records on startup.", pruned, MAX_VESSEL_AGE_DAYS)
-        fleet = fresh
-
-    return fleet
+    return prune_stale_vessels(
+        fleet,
+        max_age_hours=MAX_VESSEL_AGE_HOURS,
+        gl_max_age_hours=GL_MAX_AGE_HOURS,
+        logger=logger,
+    )
 
 
 vessels_db = init_global_fleet()
 
 
 def _evict_if_full():
-    """Keep vessels_db bounded for 512MB cloud free tier while protecting Great Lakes ships."""
+    """Keep vessels_db bounded for 512MB cloud free tier while favoring recent Great Lakes vessels."""
     if len(vessels_db) <= 25000:
         return
     evictable = [
         k for k, item in vessels_db.items()
-        if not item.get("protected") and not is_great_lakes_vessel(item)
+        if not is_great_lakes_vessel(item)
     ]
     if evictable:
         oldest = min(evictable, key=lambda k: normalize_ts(vessels_db[k].get("last_updated")))
@@ -218,8 +215,19 @@ async def _send_chunked_batches(ws, vessel_list):
 
 # High-efficiency batch broadcaster (flushes every 250ms with per-client viewport filtering)
 async def batch_broadcast_worker():
+    global vessels_db
+    last_prune_ts = time.time()
     while True:
         await asyncio.sleep(0.25)
+        now_ts = time.time()
+        if (now_ts - last_prune_ts) >= 900:
+            last_prune_ts = now_ts
+            vessels_db = prune_stale_vessels(
+                vessels_db,
+                max_age_hours=MAX_VESSEL_AGE_HOURS,
+                gl_max_age_hours=GL_MAX_AGE_HOURS,
+                logger=logger,
+            )
         if not update_batch or not connected_clients:
             continue
 

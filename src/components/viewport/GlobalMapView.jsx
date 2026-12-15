@@ -3,7 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { CHOKEPOINTS } from '../../data/mockVessels';
 import { aisClient } from '../../services/aisClient';
-import { getPingAge, getVesselTimestampMs } from '../../utils/vesselFilters';
+import { getPingAge, getVesselTimestampMs, isRecentVessel, pickBestInitialVessel } from '../../utils/vesselFilters';
 
 const MAP_STYLES = {
   nautical: {
@@ -142,8 +142,28 @@ export default function GlobalMapView({
   const [hoveredVessel, setHoveredVessel] = useState(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
   const [filterType, setFilterType] = useState('ALL');
+  const [liveOnly, setLiveOnly] = useState(false);
+  const filterTypeRef = useRef(filterType);
+  const liveOnlyRef = useRef(liveOnly);
 
-  // Render Canvas Vessels Overlay
+  useEffect(() => { filterTypeRef.current = filterType; }, [filterType]);
+  useEffect(() => { liveOnlyRef.current = liveOnly; }, [liveOnly]);
+
+  const vesselPassesFilter = useCallback((v, nowMs = Date.now(), fType = filterTypeRef.current, onlyLive = liveOnlyRef.current) => {
+    if (!v) return false;
+    if (onlyLive && !isRecentVessel(v, 3600000, nowMs)) return false;
+    if (fType !== 'ALL') {
+      const c = getShipColor(v.type);
+      if (fType === 'CARGO' && c !== SHIP_COLORS.cargo) return false;
+      if (fType === 'TANKER' && c !== SHIP_COLORS.tanker) return false;
+      if (fType === 'PLEASURE' && c !== SHIP_COLORS.pleasure) return false;
+      if (fType === 'TUG' && c !== SHIP_COLORS.tug) return false;
+      if (fType === 'FISHING' && c !== SHIP_COLORS.fishing) return false;
+    }
+    return true;
+  }, []);
+
+  // Render Canvas Vessels Overlay (draws older vessels dimmed underneath, live ships bright on top)
   const renderCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     const map = mapInstanceRef.current;
@@ -160,29 +180,40 @@ export default function GlobalMapView({
     const scaleFactor = Math.max(0.65, Math.min(1.5, zoom / 5));
     const currentVessels = vesselsRef.current || [];
     const currentSelected = selectedVesselRef.current;
+    const nowMs = Date.now();
 
-    // Draw Vessels
-    currentVessels.forEach(v => {
-      // Filter if applied
-      if (filterType !== 'ALL') {
-        const c = getShipColor(v.type);
-        if (filterType === 'CARGO' && c !== SHIP_COLORS.cargo) return;
-        if (filterType === 'TANKER' && c !== SHIP_COLORS.tanker) return;
-        if (filterType === 'PLEASURE' && c !== SHIP_COLORS.pleasure) return;
-        if (filterType === 'TUG' && c !== SHIP_COLORS.tug) return;
-        if (filterType === 'FISHING' && c !== SHIP_COLORS.fishing) return;
-      }
-
-      // Check bounds before projection
-      if (!bounds.contains([v.lat, v.lon])) return;
-
+    const visibleItems = [];
+    for (const v of currentVessels) {
+      if (!vesselPassesFilter(v, nowMs, filterType, liveOnly)) continue;
+      if (!bounds.contains([v.lat, v.lon])) continue;
       const point = map.latLngToContainerPoint([v.lat, v.lon]);
-      if (point.x < -30 || point.x > width + 30 || point.y < -30 || point.y > height + 30) return;
+      if (point.x < -30 || point.x > width + 30 || point.y < -30 || point.y > height + 30) continue;
+      const ts = getVesselTimestampMs(v) || 0;
+      const ageMs = ts ? Math.max(0, nowMs - ts) : Number.MAX_SAFE_INTEGER;
+      const isSelected = Boolean(currentSelected && currentSelected.mmsi === v.mmsi);
+      visibleItems.push({ v, point, ageMs, isSelected });
+    }
 
-      const isSelected = currentSelected && currentSelected.mmsi === v.mmsi;
+    // Draw older ships first, active live (<1h) ships on top, and selected ship last
+    visibleItems.sort((a, b) => {
+      if (a.isSelected !== b.isSelected) return a.isSelected ? 1 : -1;
+      return b.ageMs - a.ageMs;
+    });
+
+    visibleItems.forEach(({ v, point, ageMs, isSelected }) => {
       const color = getShipColor(v.type);
       const isMoored = !v.sog || v.sog < 0.6;
       const heading = (v.heading || v.cog || 0);
+      const markerAlpha = isSelected
+        ? 1.0
+        : ageMs <= 3600000
+        ? 1.0
+        : ageMs <= 21600000
+        ? 0.62
+        : 0.34;
+
+      ctx.save();
+      ctx.globalAlpha = markerAlpha;
 
       if (isMoored) {
         // Moored / At Anchor Circle
@@ -217,6 +248,7 @@ export default function GlobalMapView({
 
         ctx.restore();
       }
+      ctx.restore();
 
       // If Selected: Draw preserved GPS track trail + Tactical Targeting Brackets & Label
       if (isSelected) {
@@ -368,7 +400,7 @@ export default function GlobalMapView({
         ctx.fillText(line2, boxX + padX, boxY + 31);
       }
     });
-  }, [filterType]);
+  }, [filterType, liveOnly, vesselPassesFilter]);
 
   // Initialize Leaflet Map
   useEffect(() => {
@@ -449,8 +481,10 @@ export default function GlobalMapView({
       let closest = null;
       let minDist = 16;
       const list = vesselsRef.current || [];
+      const nowMs = Date.now();
 
       for (const v of list) {
+        if (!vesselPassesFilter(v, nowMs)) continue;
         const pt = map.latLngToContainerPoint([v.lat, v.lon]);
         const dist = Math.hypot(pt.x - mouseX, pt.y - mouseY);
         if (dist < minDist) {
@@ -477,8 +511,10 @@ export default function GlobalMapView({
       const isMobile = typeof window !== 'undefined' && (window.innerWidth < 768 || ('ontouchstart' in window) || (navigator.maxTouchPoints > 0));
       let minDist = isMobile ? 36 : 22;
       const list = vesselsRef.current || [];
+      const nowMs = Date.now();
 
       for (const v of list) {
+        if (!vesselPassesFilter(v, nowMs)) continue;
         const pt = map.latLngToContainerPoint([v.lat, v.lon]);
         const dist = Math.hypot(pt.x - mouseX, pt.y - mouseY);
         if (dist < minDist) {
@@ -539,7 +575,11 @@ export default function GlobalMapView({
   const handleJumpToSector = (sector) => {
     if (!mapInstanceRef.current) return;
     mapInstanceRef.current.flyTo([sector.lat, sector.lon], sector.zoom || 7, { duration: 1.2 });
-    const match = vessels.find(v => v.strait?.toLowerCase().includes(sector.name.toLowerCase()) || v.name.includes("SAM LAUD") || v.name.includes("ORION"));
+    const nearby = vessels.filter(
+      v => typeof v.lat === 'number' && typeof v.lon === 'number' &&
+        Math.abs(v.lat - sector.lat) <= 4.5 && Math.abs(v.lon - sector.lon) <= 7.0
+    );
+    const match = pickBestInitialVessel(nearby);
     if (match && onSelectVessel) {
       onSelectVessel(match);
     }
@@ -556,6 +596,11 @@ export default function GlobalMapView({
     const top = Math.max(12, Math.min(tooltipPos.y - 45, containerH - tooltipH - 12));
     return { left: `${left}px`, top: `${top}px` };
   };
+
+  const liveNowCount = React.useMemo(() => {
+    const nowMs = Date.now();
+    return vessels.reduce((acc, v) => acc + (isRecentVessel(v, 3600000, nowMs) ? 1 : 0), 0);
+  }, [vessels]);
 
   return (
     <div className="relative w-full h-full overflow-hidden select-none bg-[#bdd7ee]">
@@ -587,6 +632,21 @@ export default function GlobalMapView({
           ))}
         </div>
 
+        {/* Mobile Live Filter Pill */}
+        <div className="md:hidden flex items-center">
+          <button
+            onClick={() => setLiveOnly(prev => !prev)}
+            className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold shadow-md border flex items-center gap-1.5 transition-all cursor-pointer ${
+              liveOnly
+                ? 'bg-emerald-600 text-white border-emerald-700'
+                : 'bg-white/95 text-emerald-800 border-tactical-border'
+            }`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${liveOnly ? 'bg-white' : 'bg-emerald-500 animate-pulse'}`} />
+            <span>LIVE &lt;1H ({liveNowCount})</span>
+          </button>
+        </div>
+
         {/* Strategic Region Pills (Desktop) */}
         <div className="hidden sm:flex items-center gap-1.5 flex-wrap max-w-xl">
           {CHOKEPOINTS.slice(0, 5).map(cp => (
@@ -602,39 +662,51 @@ export default function GlobalMapView({
       </div>
 
       {/* Top Right: Ship Type Legend & Filter Bar (Shifts left when detail drawer is open) */}
-      <div className={`hidden md:flex absolute top-3 right-3 ${drawerOpen ? 'sm:right-[432px]' : 'sm:right-3'} z-20 bg-white/95 backdrop-blur-md p-2 rounded-md border border-tactical-border shadow-md items-center gap-3 text-[10px] font-mono transition-all duration-150`}>
-        <span className="text-tactical-dim font-bold uppercase">FILTER:</span>
+      <div className={`hidden md:flex absolute top-3 right-3 ${drawerOpen ? 'sm:right-[432px]' : 'sm:right-3'} z-20 bg-white/95 backdrop-blur-md p-2 rounded-md border border-tactical-border shadow-md items-center gap-2.5 text-[10px] font-mono transition-all duration-150`}>
+        <button
+          onClick={() => setLiveOnly(prev => !prev)}
+          title="Toggle to show only vessels transmitting live within the past hour"
+          className={`flex items-center gap-1.5 px-2 py-0.5 rounded font-bold transition-all cursor-pointer border ${
+            liveOnly
+              ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+              : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+          }`}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${liveOnly ? 'bg-white' : 'bg-emerald-500 animate-pulse'}`} />
+          <span>LIVE &lt;1H ({liveNowCount})</span>
+        </button>
+        <span className="h-3.5 w-px bg-gray-300" />
         <button
           onClick={() => setFilterType(filterType === 'CARGO' ? 'ALL' : 'CARGO')}
-          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${filterType === 'CARGO' ? 'bg-amber-100 ring-1 ring-amber-400 font-bold' : ''}`}
+          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all cursor-pointer ${filterType === 'CARGO' ? 'bg-amber-100 ring-1 ring-amber-400 font-bold' : ''}`}
         >
           <span className="w-2.5 h-2.5 rounded-sm bg-[#eab308]" />
           <span>Cargo</span>
         </button>
         <button
           onClick={() => setFilterType(filterType === 'TANKER' ? 'ALL' : 'TANKER')}
-          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${filterType === 'TANKER' ? 'bg-orange-100 ring-1 ring-orange-400 font-bold' : ''}`}
+          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all cursor-pointer ${filterType === 'TANKER' ? 'bg-orange-100 ring-1 ring-orange-400 font-bold' : ''}`}
         >
           <span className="w-2.5 h-2.5 rounded-sm bg-[#f97316]" />
           <span>Tanker</span>
         </button>
         <button
           onClick={() => setFilterType(filterType === 'PLEASURE' ? 'ALL' : 'PLEASURE')}
-          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${filterType === 'PLEASURE' ? 'bg-pink-100 ring-1 ring-pink-400 font-bold' : ''}`}
+          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all cursor-pointer ${filterType === 'PLEASURE' ? 'bg-pink-100 ring-1 ring-pink-400 font-bold' : ''}`}
         >
           <span className="w-2.5 h-2.5 rounded-sm bg-[#d946ef]" />
           <span>Pleasure/Yacht</span>
         </button>
         <button
           onClick={() => setFilterType(filterType === 'TUG' ? 'ALL' : 'TUG')}
-          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${filterType === 'TUG' ? 'bg-sky-100 ring-1 ring-sky-400 font-bold' : ''}`}
+          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all cursor-pointer ${filterType === 'TUG' ? 'bg-sky-100 ring-1 ring-sky-400 font-bold' : ''}`}
         >
           <span className="w-2.5 h-2.5 rounded-sm bg-[#0284c7]" />
           <span>Tug/Special</span>
         </button>
         <button
           onClick={() => setFilterType(filterType === 'FISHING' ? 'ALL' : 'FISHING')}
-          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${filterType === 'FISHING' ? 'bg-emerald-100 ring-1 ring-emerald-400 font-bold' : ''}`}
+          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all cursor-pointer ${filterType === 'FISHING' ? 'bg-emerald-100 ring-1 ring-emerald-400 font-bold' : ''}`}
         >
           <span className="w-2.5 h-2.5 rounded-sm bg-[#16a34a]" />
           <span>Fishing</span>
