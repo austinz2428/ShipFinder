@@ -1,7 +1,7 @@
 import { generateGlobalFleet } from './globalFleetGenerator';
 
 export const CHOKEPOINTS = [
-  { id: 'us_great_lakes', name: 'US Great Lakes / Sam Laud', region: 'North America', lat: 44.62, lon: -86.85, zoom: 7 },
+  { id: 'us_great_lakes', name: 'Great Lakes', region: 'North America', lat: 44.62, lon: -86.85, zoom: 6 },
   { id: 'us_mississippi', name: 'Mississippi River Inland', region: 'North America', lat: 35.1, lon: -90.0, zoom: 6 },
   { id: 'us_gulf', name: 'Gulf of Mexico / Texas', region: 'North America', lat: 27.5, lon: -93.0, zoom: 6 },
   { id: 'transatlantic', name: 'North Atlantic Shipping', region: 'Atlantic', lat: 38.0, lon: -50.0, zoom: 5 },

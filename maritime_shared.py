@@ -443,7 +443,6 @@ def apply_gl_spec_enrichment(v, mmsi):
     if not spec:
         return
     v["is_great_lakes"] = True
-    v["protected"] = True
     if spec.get("rank"):
         v["rank"] = spec["rank"]
     if spec.get("imo") and not v.get("imo"):
@@ -455,12 +454,12 @@ def apply_gl_spec_enrichment(v, mmsi):
 
 
 def seed_legends_into_fleet(fleet):
-    """Purge obsolete duplicate placeholder MMSIs and ensure verified Great Lakes legends are seeded."""
+    """Purge obsolete placeholder MMSIs, refresh geographic tags, and enrich verified GL ships."""
     for fake_mmsi in LEGACY_FAKE_GL_MMSIS:
         fleet.pop(fake_mmsi, None)
 
     for mmsi, v in list(fleet.items()):
-        # Re-evaluate stale region/lake tags from stored coordinates so ex-lakers aren't stuck in Lake Huron
+        # Re-evaluate region/lake tags from stored coordinates so ex-lakers aren't stuck in Lake Huron
         lat, lon = v.get("lat"), v.get("lon")
         if is_valid_coord(lat, lon):
             strait_name, lake_name = detect_strait_or_lake(float(lat), float(lon))
@@ -469,17 +468,57 @@ def seed_legends_into_fleet(fleet):
                 v["lake"] = lake_name
             else:
                 v.pop("lake", None)
+        v.pop("protected", None)
         apply_gl_spec_enrichment(v, mmsi)
 
+
+def prune_stale_vessels(fleet, max_age_hours=36, gl_max_age_hours=24, min_total=1500, min_gl=20, logger=None):
+    """Drop multi-day offline vessels while keeping enough recent ships in both GL and global basins."""
     now_ts = time.time()
-    for legend in GREAT_LAKES_LEGENDS:
-        m = legend["mmsi"]
-        if m not in fleet:
-            rec = dict(legend)
-            rec["last_updated"] = now_ts - 86400  # Avoid appearing newer than real live AIS pings
-            fleet[m] = rec
+    gl_cutoff = now_ts - (gl_max_age_hours * 3600)
+    global_cutoff = now_ts - (max_age_hours * 3600)
+    hard_cutoff = now_ts - (72 * 3600)
+
+    gl_items = []
+    other_items = []
+    for k, v in fleet.items():
+        if is_great_lakes_vessel(v):
+            gl_items.append((k, v))
         else:
-            apply_gl_spec_enrichment(fleet[m], m)
+            other_items.append((k, v))
+
+    gl_items.sort(key=lambda kv: normalize_ts(kv[1].get("last_updated")), reverse=True)
+    fresh_gl = [(k, v) for k, v in gl_items if normalize_ts(v.get("last_updated")) >= gl_cutoff]
+    if len(fresh_gl) >= min_gl:
+        kept_gl = fresh_gl
+    else:
+        kept_gl = [(k, v) for k, v in gl_items if normalize_ts(v.get("last_updated")) >= hard_cutoff]
+        if len(kept_gl) < min_gl:
+            kept_gl = gl_items[:min_gl]
+
+    other_items.sort(key=lambda kv: normalize_ts(kv[1].get("last_updated")), reverse=True)
+    fresh_other = [(k, v) for k, v in other_items if normalize_ts(v.get("last_updated")) >= global_cutoff]
+    if len(fresh_other) >= min_total:
+        kept_other = fresh_other
+    else:
+        kept_other = [(k, v) for k, v in other_items if normalize_ts(v.get("last_updated")) >= hard_cutoff]
+        if len(kept_other) < min_total:
+            kept_other = other_items[:min_total]
+
+    pruned_gl = len(gl_items) - len(kept_gl)
+    pruned_other = len(other_items) - len(kept_other)
+    if logger and (pruned_gl > 0 or pruned_other > 0):
+        logger.info(
+            "Pruned stale vessels (GL: -%d kept=%d/%dh, Global: -%d kept=%d/%dh).",
+            pruned_gl, len(kept_gl), gl_max_age_hours, pruned_other, len(kept_other), max_age_hours,
+        )
+
+    rebuilt = {}
+    for k, v in kept_gl:
+        rebuilt[k] = v
+    for k, v in kept_other:
+        rebuilt[k] = v
+    return rebuilt
 
 
 def process_ais_payload(data, vessels_db, update_batch=None):

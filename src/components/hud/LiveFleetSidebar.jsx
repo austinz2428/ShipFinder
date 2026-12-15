@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Search, ChevronLeft, ChevronRight, Anchor, Navigation, Radio, Filter } from 'lucide-react';
-import { isGreatLakesVessel, getVesselTimestampMs, getPingAge } from '../../utils/vesselFilters';
+import { isGreatLakesVessel, getVesselTimestampMs, getPingAge, isRecentVessel } from '../../utils/vesselFilters';
 
 const TYPE_COLORS = {
   cargo: '#eab308',
@@ -31,12 +31,17 @@ export default function LiveFleetSidebar({
   const [filterQuery, setFilterQuery] = useState('');
   const [selectedType, setSelectedType] = useState('ALL');
   const [glMode, setGlMode] = useState('ALL'); // 'ALL' | 'TOP20'
+  const [liveOnly, setLiveOnly] = useState(false);
 
   const getUpdatedMs = (v) => getVesselTimestampMs(v) || 0;
 
   let processedVessels = vessels;
+  if (liveOnly) {
+    const nowMs = Date.now();
+    processedVessels = processedVessels.filter((v) => isRecentVessel(v, 3600000, nowMs));
+  }
   if (selectedType === 'GREAT_LAKES') {
-    const glList = vessels.filter(isGreatLakesVessel);
+    const glList = processedVessels.filter(isGreatLakesVessel);
     if (glMode === 'TOP20') {
       processedVessels = [...glList].sort((a, b) => (b.length || 0) - (a.length || 0));
     } else {
@@ -46,16 +51,19 @@ export default function LiveFleetSidebar({
         return (b.length || 0) - (a.length || 0);
       });
     }
-  } else if (selectedType !== 'ALL') {
-    processedVessels = vessels.filter((v) => {
-      const t = (v.type || '').toLowerCase();
-      if (selectedType === 'CARGO' && !t.includes('cargo') && !t.includes('carrier')) return false;
-      if (selectedType === 'TANKER' && !t.includes('tanker')) return false;
-      if (selectedType === 'TUG' && !t.includes('tug') && !t.includes('tow')) return false;
-      if (selectedType === 'YACHT' && !t.includes('pleasure') && !t.includes('yacht')) return false;
-      if (selectedType === 'FISHING' && !t.includes('fish') && !t.includes('trawl')) return false;
-      return true;
-    });
+  } else {
+    const typeFiltered = selectedType === 'ALL'
+      ? processedVessels
+      : processedVessels.filter((v) => {
+          const t = (v.type || '').toLowerCase();
+          if (selectedType === 'CARGO' && !t.includes('cargo') && !t.includes('carrier')) return false;
+          if (selectedType === 'TANKER' && !t.includes('tanker')) return false;
+          if (selectedType === 'TUG' && !t.includes('tug') && !t.includes('tow')) return false;
+          if (selectedType === 'YACHT' && !t.includes('pleasure') && !t.includes('yacht')) return false;
+          if (selectedType === 'FISHING' && !t.includes('fish') && !t.includes('trawl')) return false;
+          return true;
+        });
+    processedVessels = [...typeFiltered].sort((a, b) => getUpdatedMs(b) - getUpdatedMs(a));
   }
 
   const filteredVessels = processedVessels.filter((v) => {
@@ -126,8 +134,20 @@ export default function LiveFleetSidebar({
           />
         </div>
 
-        {/* Category & Great Lakes Tabs */}
+        {/* Category, Live Filter & Great Lakes Tabs */}
         <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none text-[9px]">
+          <button
+            onClick={() => setLiveOnly((prev) => !prev)}
+            className={`px-2 py-0.5 rounded font-bold whitespace-nowrap transition-all flex items-center gap-1 cursor-pointer ${
+              liveOnly
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100'
+            }`}
+            title="Show only ships reporting live within the last hour"
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${liveOnly ? 'bg-white' : 'bg-emerald-500 animate-pulse'}`} />
+            <span>LIVE &lt;1H</span>
+          </button>
           <button
             onClick={() => setSelectedType('ALL')}
             className={`px-2 py-0.5 rounded font-semibold whitespace-nowrap transition-all ${

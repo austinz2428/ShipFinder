@@ -20,7 +20,6 @@ if ROOT_DIR not in sys.path:
 
 from maritime_shared import (  # noqa: E402
     DEFAULT_PAGES_SEED_URL,
-    GREAT_LAKES_BOXES,
     SUBSCRIPTION_BOXES,
     apply_gl_spec_enrichment,
     clean_track,
@@ -29,6 +28,7 @@ from maritime_shared import (  # noqa: E402
     load_seed_snapshot,
     normalize_ts,
     process_ais_payload,
+    prune_stale_vessels,
 )
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
@@ -44,9 +44,10 @@ RELAY_URL = os.environ.get("SHIPFINDER_RELAY_URL", DEFAULT_RELAY_URL).strip().rs
 PAGES_SEED_URL = os.environ.get("SHIPFINDER_SEED_URL", DEFAULT_PAGES_SEED_URL).strip()
 
 # Duration to listen to AISStream WebSocket (in seconds)
-LISTEN_DURATION_SECONDS = int(os.environ.get("AIS_LISTEN_SECONDS", "45"))
+LISTEN_DURATION_SECONDS = int(os.environ.get("AIS_LISTEN_SECONDS", "120"))
 CONNECT_TIMEOUT_SECONDS = int(os.environ.get("AIS_CONNECT_TIMEOUT", "45"))
-MAX_VESSEL_AGE_DAYS = int(os.environ.get("AIS_MAX_AGE_DAYS", "7"))
+MAX_VESSEL_AGE_HOURS = int(os.environ.get("AIS_MAX_AGE_HOURS", str(int(os.environ.get("AIS_MAX_AGE_DAYS", "2")) * 18)))
+GL_MAX_AGE_HOURS = int(os.environ.get("AIS_GL_MAX_AGE_HOURS", "24"))
 
 OUTPUT_DIR = os.path.join(ROOT_DIR, "public")
 JSON_OUTPUT = os.path.join(OUTPUT_DIR, "vessels.json")
@@ -136,15 +137,9 @@ async def _listen_ais_boxes(fleet, boxes, label="Global"):
 
 
 async def fetch_ais_stream(fleet):
-    """Run global + dedicated Great Lakes/St. Lawrence AISStream subscriptions concurrently."""
-    (g_msgs, g_mmsi), (gl_msgs, gl_mmsi) = await asyncio.gather(
-        _listen_ais_boxes(fleet, SUBSCRIPTION_BOXES, "Global"),
-        _listen_ais_boxes(fleet, GREAT_LAKES_BOXES, "Great Lakes"),
-    )
-    all_updated = g_mmsi | gl_mmsi
-    logger.info("Combined AISStream ingest: %d messages (%d unique vessels, %d via Great Lakes stream).",
-                g_msgs + gl_msgs, len(all_updated), len(gl_mmsi))
-    return g_msgs + gl_msgs, len(all_updated)
+    """Listen on a single AISStream WebSocket covering Great Lakes + global shipping corridors."""
+    msgs, updated_mmsi = await _listen_ais_boxes(fleet, SUBSCRIPTION_BOXES, "Global+GL")
+    return msgs, len(updated_mmsi)
 
 
 async def sync_from_relay(fleet, wait_if_sleeping=True):
@@ -254,31 +249,18 @@ async def sync_from_relay(fleet, wait_if_sleeping=True):
 
 def save_fleet(fleet):
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-    now_ts = time.time()
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    protected = {
-        k: v for k, v in fleet.items()
-        if v.get("is_great_lakes") or v.get("protected") or v.get("rank")
-    }
-    others = [v for k, v in fleet.items() if k not in protected]
+    fleet = prune_stale_vessels(
+        fleet,
+        max_age_hours=MAX_VESSEL_AGE_HOURS,
+        gl_max_age_hours=GL_MAX_AGE_HOURS,
+        logger=logger,
+    )
 
-    # Prune old non-protected vessels so stale 30+ day ghost ships don't drown out live traffic
-    fresh_cutoff = now_ts - (MAX_VESSEL_AGE_DAYS * 86400)
-    fresh_others = [v for v in others if normalize_ts(v.get("last_updated")) >= fresh_cutoff]
-    if len(fresh_others) >= 2500:
-        pruned = len(others) - len(fresh_others)
-        if pruned > 0:
-            logger.info("Pruned %d stale vessels older than %dd (keeping %d recent + %d protected).",
-                        pruned, MAX_VESSEL_AGE_DAYS, len(fresh_others), len(protected))
-        others = fresh_others
-
-    # Cap total fleet to 25,000 vessels (newest first)
-    if len(protected) + len(others) > 25000:
-        others.sort(key=lambda x: normalize_ts(x.get("last_updated")), reverse=True)
-        others = others[:max(0, 25000 - len(protected))]
-
-    fleet = {v["mmsi"]: v for v in list(protected.values()) + others}
+    if len(fleet) > 25000:
+        sorted_items = sorted(fleet.values(), key=lambda x: normalize_ts(x.get("last_updated")), reverse=True)[:25000]
+        fleet = {v["mmsi"]: v for v in sorted_items}
 
     vessels_list = []
     for mmsi, v in fleet.items():
@@ -335,7 +317,7 @@ async def main():
     fleet = load_existing_fleet()
 
     _, direct_updated = await fetch_ais_stream(fleet)
-    fresh_cutoff = time.time() - (MAX_VESSEL_AGE_DAYS * 86400)
+    fresh_cutoff = time.time() - (MAX_VESSEL_AGE_HOURS * 3600)
     recent_count = sum(1 for v in fleet.values() if normalize_ts(v.get("last_updated")) >= fresh_cutoff)
 
     need_fallback = direct_updated < 100 or recent_count < 2500
