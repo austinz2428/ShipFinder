@@ -9,6 +9,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 from maritime_shared import (
     DEFAULT_PAGES_SEED_URL,
+    GLOBAL_FALLBACK_BOXES,
     GREAT_LAKES_BOXES,
     NAV_STATUS_MAP,
     SUBSCRIPTION_BOXES,
@@ -277,22 +278,43 @@ async def batch_broadcast_worker():
             client_viewports.pop(c, None)
 
 
-async def aisstream_worker(boxes, label="Global"):
-    """Persistent aiohttp WebSocket consumer for a set of AISStream bounding boxes."""
+async def aisstream_worker(boxes, label="Global", fallback_boxes=None):
+    """Persistent aiohttp WebSocket consumer with automatic global fallback if targeted boxes go quiet."""
     timeout = ClientTimeout(total=None, sock_connect=45)
+    use_fallback = False
     async with ClientSession(timeout=timeout) as session:
         while True:
+            active_boxes = fallback_boxes if (use_fallback and fallback_boxes) else boxes
+            active_label = f"{label}-Fallback" if (use_fallback and fallback_boxes) else label
             try:
-                logger.info("[%s] Connecting to AISStream.io: %s", label, AISSTREAM_URL)
+                logger.info("[%s] Connecting to AISStream.io: %s", active_label, AISSTREAM_URL)
                 async with session.ws_connect(AISSTREAM_URL, heartbeat=20.0, timeout=45) as ws:
                     subscription = {
                         "APIKey": API_KEY,
-                        "BoundingBoxes": boxes,
+                        "BoundingBoxes": active_boxes,
                     }
                     await ws.send_str(json.dumps(subscription))
-                    logger.info("[%s] Subscribed to %d maritime bounding boxes.", label, len(boxes))
+                    logger.info("[%s] Subscribed to %d maritime bounding boxes.", active_label, len(active_boxes))
 
-                    async for msg in ws:
+                    connected_ts = time.time()
+                    last_vessel_ts = connected_ts
+                    while True:
+                        if fallback_boxes:
+                            now_ts = time.time()
+                            if not use_fallback and (now_ts - last_vessel_ts) >= 45.0:
+                                logger.warning("[%s] No ship packets for 45s; widening subscription to global fallback.", active_label)
+                                use_fallback = True
+                                break
+                            if use_fallback and (now_ts - connected_ts) >= 600.0:
+                                logger.info("[%s] Checking if targeted boxes recovered...", active_label)
+                                use_fallback = False
+                                break
+
+                        try:
+                            msg = await asyncio.wait_for(ws.receive(), timeout=20.0)
+                        except asyncio.TimeoutError:
+                            continue
+
                         if msg.type not in (WSMsgType.TEXT, WSMsgType.BINARY):
                             if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
                                 break
@@ -310,16 +332,17 @@ async def aisstream_worker(boxes, label="Global"):
                         try:
                             mmsi = process_ais_payload(data, vessels_db, update_batch=update_batch)
                         except RuntimeError as err:
-                            logger.warning("[%s] %s", label, err)
+                            logger.warning("[%s] %s", active_label, err)
                             break
 
                         if mmsi is not None:
+                            last_vessel_ts = time.time()
                             _evict_if_full()
 
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.warning("[%s] AISStream connection error: %s. Reconnecting in 5s...", label, e)
+                logger.warning("[%s] AISStream connection error: %s. Reconnecting in 5s...", active_label, e)
                 await asyncio.sleep(5)
 
 
@@ -643,7 +666,7 @@ def create_app():
     async def start_background_tasks(app_instance):
         logger.info("Starting background tasks: Global AISStream, Dedicated Great Lakes AISStream, Broadcaster")
         tasks = [
-            asyncio.create_task(aisstream_worker(SUBSCRIPTION_BOXES, "Global")),
+            asyncio.create_task(aisstream_worker(SUBSCRIPTION_BOXES, "Global", fallback_boxes=GLOBAL_FALLBACK_BOXES)),
             asyncio.create_task(aisstream_worker(GREAT_LAKES_BOXES, "Great Lakes")),
             asyncio.create_task(batch_broadcast_worker()),
         ]

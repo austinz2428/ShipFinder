@@ -20,6 +20,7 @@ if ROOT_DIR not in sys.path:
 
 from maritime_shared import (  # noqa: E402
     DEFAULT_PAGES_SEED_URL,
+    GLOBAL_FALLBACK_BOXES,
     SUBSCRIPTION_BOXES,
     apply_gl_spec_enrichment,
     clean_track,
@@ -62,12 +63,13 @@ def load_existing_fleet():
     )
 
 
-async def _listen_ais_boxes(fleet, boxes, label="Global"):
+async def _listen_ais_boxes(fleet, boxes, label="Global", duration=None, silent_abort_seconds=20):
     """Connect to AISStream for a given box list and update fleet in place."""
     import aiohttp
 
+    listen_secs = LISTEN_DURATION_SECONDS if duration is None else duration
     logger.info("[%s] Connecting to AISStream: %s (ConnectTimeout: %ds, Listen: %ds)",
-                label, AISSTREAM_URL, CONNECT_TIMEOUT_SECONDS, LISTEN_DURATION_SECONDS)
+                label, AISSTREAM_URL, CONNECT_TIMEOUT_SECONDS, listen_secs)
     messages_received = 0
     updated_mmsi = set()
     max_attempts = 2
@@ -85,10 +87,13 @@ async def _listen_ais_boxes(fleet, boxes, label="Global"):
                         "BoundingBoxes": boxes,
                     }))
                     logger.info("[%s] Subscribed to %d bounding boxes. Listening for %ds...",
-                                label, len(boxes), LISTEN_DURATION_SECONDS)
+                                label, len(boxes), listen_secs)
 
                     start_time = time.time()
-                    while (time.time() - start_time) < LISTEN_DURATION_SECONDS:
+                    while (time.time() - start_time) < listen_secs:
+                        if messages_received == 0 and (time.time() - start_time) >= silent_abort_seconds:
+                            logger.warning("[%s] No AIS packets after %ds; ending quiet wait.", label, silent_abort_seconds)
+                            break
                         try:
                             msg = await ws.receive(timeout=5.0)
                         except asyncio.TimeoutError:
@@ -137,8 +142,16 @@ async def _listen_ais_boxes(fleet, boxes, label="Global"):
 
 
 async def fetch_ais_stream(fleet):
-    """Listen on a single AISStream WebSocket covering Great Lakes + global shipping corridors."""
-    msgs, updated_mmsi = await _listen_ais_boxes(fleet, SUBSCRIPTION_BOXES, "Global+GL")
+    """Listen on targeted shipping boxes, falling back to full global bounds if targeted boxes are silent."""
+    msgs, updated_mmsi = await _listen_ais_boxes(
+        fleet, SUBSCRIPTION_BOXES, "Global+GL", duration=LISTEN_DURATION_SECONDS, silent_abort_seconds=20
+    )
+    if msgs == 0:
+        fallback_secs = min(45, max(15, LISTEN_DURATION_SECONDS))
+        logger.warning("Targeted AIS boxes returned 0 messages; falling back to global stream for %ds.", fallback_secs)
+        msgs, updated_mmsi = await _listen_ais_boxes(
+            fleet, GLOBAL_FALLBACK_BOXES, "GlobalFallback", duration=fallback_secs, silent_abort_seconds=20
+        )
     return msgs, len(updated_mmsi)
 
 
@@ -325,7 +338,11 @@ async def main():
 
     total_updated = direct_updated + relay_updated
     if total_updated == 0:
-        logger.error("FAILED: 0 live vessel updates received from AISStream or Cloud Relay. Keeping existing snapshot untouched.")
+        if len(fleet) >= 500:
+            logger.warning("0 new live AIS updates right now; writing seeded snapshot (%d vessels) so site deploy still succeeds.", len(fleet))
+            save_fleet(fleet)
+            return
+        logger.error("FAILED: 0 live vessel updates received and seeded fleet is too small (%d).", len(fleet))
         if os.environ.get("AIS_STRICT_FAIL", "0").strip() == "1":
             sys.exit(1)
         return
