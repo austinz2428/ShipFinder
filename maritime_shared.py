@@ -55,6 +55,12 @@ SUBSCRIPTION_BOXES = [
     [[2.0, 103.0], [1.0, 104.5]],
     # 10. Panama Canal & Caribbean / Pacific approaches
     [[10.0, -80.5], [8.0, -79.0]],
+    # 11. North Sea, Norwegian Coast & Baltic Sea
+    [[72.0, -5.0], [53.0, 32.0]],
+]
+
+GLOBAL_FALLBACK_BOXES = [
+    [[-90.0, -180.0], [90.0, 180.0]],
 ]
 
 # Old mis-assigned/placeholder MMSIs to purge so verified real AIS vessels don't duplicate
