@@ -842,9 +842,11 @@ export default function TopographicalView({
     }
   }, [vessel, layers.aisDark]);
 
+  const hasVessel = Boolean(vessel);
+
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || !hasVessel) return;
 
     const scene = new THREE.Scene();
     const horizonHex = layers.aisDark ? '#12243a' : '#c6ddf0';
@@ -1007,7 +1009,7 @@ export default function TopographicalView({
     let isOrbiting = false;
     let prevMouse = { x: 0, y: 0 };
     const cameraSpherical = {
-      radius: isPortraitPhone ? (isTallRig ? 82 : 74) : (isTallRig ? 54 : 44),
+      radius: isPortraitPhone ? (isTallRig ? 90 : 74) : (isTallRig ? 64 : 44),
       theta: 0.78,
       phi: isTallRig ? 1.12 : 1.04
     };
@@ -1403,11 +1405,34 @@ export default function TopographicalView({
       activeCategoryRef.current = null;
       renderer.dispose();
     };
-  }, [layers]);
+  }, [layers, hasVessel]);
 
   const catMeta = SHIP_CATEGORY_META[activeCategory] || SHIP_CATEGORY_META.cargo;
   const pingInfo = getPingAge(vessel);
   const moored = isMooredVessel(vessel);
+
+  if (!vessel) {
+    return (
+      <div className={`w-full h-full flex items-center justify-center p-6 ${layers.aisDark ? 'bg-[#0b172a] text-gray-100' : 'bg-[#e6eef6] text-tactical-text'}`}>
+        <div className="max-w-sm w-full bg-white/95 border border-tactical-border rounded-lg shadow-xl p-6 text-center font-mono flex flex-col items-center gap-3">
+          <div className="w-11 h-11 rounded-full bg-tactical-orange/15 text-tactical-orange flex items-center justify-center">
+            <Anchor className="w-5 h-5" />
+          </div>
+          <h2 className="text-sm font-bold text-tactical-text">No vessel selected</h2>
+          <p className="text-xs text-tactical-muted leading-relaxed">
+            Click any ship on the Live Map or in the Fleet Directory to inspect its 3D model, hull markings, flag, and surrounding shoreline.
+          </p>
+          <button
+            onClick={onReturnToGlobe}
+            className="mt-1 flex items-center gap-1.5 bg-tactical-orange hover:bg-[#e03d07] text-white px-4 py-2 rounded font-semibold text-xs shadow-sm transition-all active:scale-95 cursor-pointer"
+          >
+            <MapIcon className="w-3.5 h-3.5" />
+            <span>Open Live Map</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative w-full h-full overflow-hidden select-none">

@@ -34,41 +34,68 @@ function getHullTextures(hexColor, { weathering = 0.25, repeatX = 3, portholes =
     ctx.fillStyle = colorStr;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle salt-spray & waterline weathering gradient
+    // Subtle salt-spray, upper sheen & waterline grime gradient
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, 'rgba(255,255,255,0.06)');
-    grad.addColorStop(0.55, 'rgba(0,0,0,0.0)');
-    grad.addColorStop(1, `rgba(15,18,22,${weathering})`);
+    grad.addColorStop(0, 'rgba(255,255,255,0.09)');
+    grad.addColorStop(0.22, 'rgba(255,255,255,0.02)');
+    grad.addColorStop(0.62, 'rgba(0,0,0,0.0)');
+    grad.addColorStop(0.88, `rgba(18,22,26,${weathering * 0.85})`);
+    grad.addColorStop(1, `rgba(12,14,18,${weathering * 1.25})`);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Welded steel plate seams
-    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
-    ctx.lineWidth = 1.2;
-    for (let y = 32; y < h; y += 42) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(0,0,0,0.11)';
-    for (let x = 0; x < w; x += 64) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
+    // Subtle steel plate tonal variation (authentic welded hull oil-canning)
+    for (let py = 0; py < h; py += 42) {
+      for (let px = 0; px < w; px += 64) {
+        const hash = ((px * 19 + py * 37) % 17) - 8;
+        ctx.fillStyle = hash > 0
+          ? `rgba(255,255,255,${hash * 0.004})`
+          : `rgba(0,0,0,${-hash * 0.005})`;
+        ctx.fillRect(px, py, 64, 42);
+      }
     }
 
-    // Subtle vertical rust/drainage streaks near scuppers
+    // Welded steel plate seams with crisp highlight lip
+    for (let y = 32; y < h; y += 42) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath(); ctx.moveTo(0, y + 1.4); ctx.lineTo(w, y + 1.4); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+    ctx.lineWidth = 1.1;
+    for (let x = 0; x < w; x += 64) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    }
+
+    // Subtle vertical rust/drainage streaks near scuppers + waterline algae haze
     if (weathering > 0.12) {
-      for (let i = 0; i < 18; i++) {
-        const sx = ((i * 73) % w) + 12;
-        const sh = 40 + ((i * 37) % 90);
-        const sGrad = ctx.createLinearGradient(0, 12, 0, 12 + sh);
-        sGrad.addColorStop(0, `rgba(92,42,18,${weathering * 0.42})`);
+      for (let i = 0; i < 24; i++) {
+        const sx = ((i * 73) % w) + 8;
+        const sh = 42 + ((i * 37) % 110);
+        const sGrad = ctx.createLinearGradient(0, 8, 0, 8 + sh);
+        sGrad.addColorStop(0, `rgba(98,44,18,${weathering * 0.52})`);
+        sGrad.addColorStop(0.55, `rgba(82,36,16,${weathering * 0.24})`);
         sGrad.addColorStop(1, 'rgba(92,42,18,0)');
         ctx.fillStyle = sGrad;
-        ctx.fillRect(sx, 12, 3, sh);
+        ctx.fillRect(sx, 8, 2 + (i % 3), sh);
+      }
+      // Subtle salt-crust scuffing near lower hull edge
+      for (let i = 0; i < 36; i++) {
+        const lx = (i * 59) % w;
+        ctx.fillStyle = `rgba(210,220,225,${weathering * 0.14})`;
+        ctx.fillRect(lx, h - 18 - (i % 10), 14 + (i % 18), 3);
+      }
+    }
+
+    // Plimsoll load-line / subtle draft scale markings on commercial hulls
+    if (weathering > 0.18 && !portholes) {
+      ctx.fillStyle = 'rgba(248,250,252,0.42)';
+      for (let m = 0; m < 6; m++) {
+        const my = h - 18 - m * 13;
+        ctx.fillRect(14, my, m % 2 === 0 ? 11 : 7, 2.2);
       }
     }
 
@@ -79,8 +106,10 @@ function getHullTextures(hexColor, { weathering = 0.25, repeatX = 3, portholes =
         ctx.beginPath();
         ctx.roundRect(x, h * 0.28, 38, 18, 5);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-        ctx.lineWidth = 1.5;
+        ctx.fillStyle = 'rgba(125,211,252,0.22)';
+        ctx.fillRect(x + 3, h * 0.28 + 2, 16, 6);
+        ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+        ctx.lineWidth = 1.6;
         ctx.stroke();
       }
     }
@@ -116,36 +145,95 @@ function getContainerTextures(hexColor) {
 
     // Corrugated steel vertical rib shading
     for (let x = 0; x < w; x += 8) {
-      ctx.fillStyle = x % 16 === 0 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.08)';
+      ctx.fillStyle = x % 16 === 0 ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.1)';
       ctx.fillRect(x, 6, 4, h - 12);
     }
 
-    // Perimeter frame & corner castings
-    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+    // Bottom weathering grime gradient
+    const grime = ctx.createLinearGradient(0, h * 0.65, 0, h);
+    grime.addColorStop(0, 'rgba(0,0,0,0)');
+    grime.addColorStop(1, 'rgba(15,23,42,0.24)');
+    ctx.fillStyle = grime;
+    ctx.fillRect(0, h * 0.65, w, h * 0.35);
+
+    // Perimeter frame & ISO corner twist-lock castings
+    ctx.strokeStyle = 'rgba(0,0,0,0.34)';
     ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, w - 6, h - 6);
+    [[0, 0], [w - 14, 0], [0, h - 14], [w - 14, h - 14]].forEach(([cx, cy]) => {
+      ctx.fillStyle = 'rgba(255,255,255,0.24)';
+      ctx.fillRect(cx, cy, 14, 14);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(cx + 4, cy + 4, 6, 6);
+    });
 
-    ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    ctx.fillRect(0, 0, 12, 12);
-    ctx.fillRect(w - 12, 0, 12, 12);
-    ctx.fillRect(0, h - 12, 12, 12);
-    ctx.fillRect(w - 12, h - 12, 12, 12);
-
-    // Subtle shipping line stripe
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.fillRect(36, h * 0.43, w * 0.44, 14);
+    // Subtle shipping line stripe + unit ID stencil
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(28, h * 0.41, w * 0.48, 16);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(w - 58, 16, 36, 6);
+    ctx.fillRect(w - 58, 25, 22, 4);
   }, { srgb: true });
 
   const bumpMap = makeCanvasTexture('cnt_bump', 256, 64, (ctx, w, h) => {
-    ctx.fillStyle = '#707070';
+    ctx.fillStyle = '#686868';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#c8c8c8';
+    ctx.fillStyle = '#d4d4d4';
     for (let x = 4; x < w; x += 8) {
       ctx.fillRect(x, 4, 4, h - 8);
     }
   }, { srgb: false });
 
   return { map, bumpMap };
+}
+
+function getReeferContainerTexture() {
+  return makeCanvasTexture('cnt_reefer', 256, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#eef2f6';
+    ctx.fillRect(0, 0, w, h);
+    for (let x = 0; x < w; x += 12) {
+      ctx.fillStyle = x % 24 === 0 ? 'rgba(15,23,42,0.06)' : 'rgba(255,255,255,0.4)';
+      ctx.fillRect(x, 6, 6, h - 12);
+    }
+    ctx.strokeStyle = 'rgba(51,65,85,0.32)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    // Blue temperature stripe & refrigeration vent louver
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(20, 18, 56, 10);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(w - 42, 22, 24, 52);
+    ctx.fillStyle = '#64748b';
+    for (let y = 26; y < 70; y += 8) ctx.fillRect(w - 39, y, 18, 4);
+  }, { srgb: true });
+}
+
+function getSolarPanelTexture() {
+  return makeCanvasTexture('solar_panel', 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#0a254d';
+    ctx.fillRect(0, 0, w, h);
+    // Aluminum frame
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+    // Crisp monocrystalline cells & silver busbars
+    const cells = 6;
+    const step = (w - 16) / cells;
+    ctx.strokeStyle = 'rgba(186,230,253,0.42)';
+    ctx.lineWidth = 2;
+    for (let i = 1; i < cells; i++) {
+      const p = 8 + i * step;
+      ctx.beginPath(); ctx.moveTo(p, 8); ctx.lineTo(p, h - 8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(8, p); ctx.lineTo(w - 8, p); ctx.stroke();
+    }
+    // Subtle diagonal glass specular glare
+    const g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, 'rgba(125,211,252,0.18)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.0)');
+    g.addColorStop(1, 'rgba(125,211,252,0.1)');
+    ctx.fillStyle = g;
+    ctx.fillRect(8, 8, w - 16, h - 16);
+  }, { srgb: true });
 }
 
 function getTeakDeckTexture(repeatX = 2, repeatY = 6) {
@@ -233,27 +321,43 @@ function getAccomTexture(rows = 3, cols = 6, baseHex = 0xf4f6f9) {
 function getBridgeGlassTexture(panes = 7) {
   return makeCanvasTexture(`bridge_glass_${panes}`, 256, 64, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#1e3a5f');
+    g.addColorStop(0, '#22416b');
     g.addColorStop(0.45, '#0b1628');
-    g.addColorStop(1, '#050a12');
+    g.addColorStop(0.86, '#060c16');
+    g.addColorStop(1, '#1e293b');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
 
+    // Subtle warm interior chart-table instrument glow along lower sill
+    ctx.fillStyle = 'rgba(251,191,36,0.16)';
+    ctx.fillRect(0, h * 0.72, w, h * 0.16);
+
     // Specular sky reflection band
-    ctx.fillStyle = 'rgba(148,210,255,0.16)';
+    ctx.fillStyle = 'rgba(186,230,253,0.2)';
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(w, 0);
-    ctx.lineTo(w, h * 0.36);
-    ctx.lineTo(0, h * 0.22);
+    ctx.lineTo(w, h * 0.34);
+    ctx.lineTo(0, h * 0.18);
     ctx.closePath();
     ctx.fill();
 
-    // Window mullions
-    ctx.fillStyle = '#d8e0eb';
+    // Window mullions + crisp dark windshield wipers
     const step = w / panes;
-    for (let i = 1; i < panes; i++) {
-      ctx.fillRect(i * step - 2.5, 0, 5, h);
+    for (let i = 0; i < panes; i++) {
+      const cx = i * step + step * 0.5;
+      if (i % 2 === 0) {
+        ctx.strokeStyle = 'rgba(15,23,42,0.75)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, 2);
+        ctx.lineTo(cx - 4, h * 0.56);
+        ctx.stroke();
+      }
+      if (i > 0) {
+        ctx.fillStyle = '#d8e0eb';
+        ctx.fillRect(i * step - 2.2, 0, 4.4, h);
+      }
     }
   }, { srgb: true });
 }
@@ -580,6 +684,229 @@ function addSternLightPole(group, x, deckY, topY, z, mat) {
   addMesh(group, new THREE.CylinderGeometry(0.026, 0.036, h, 8), mat, x, deckY + h / 2, z, { cast: false });
 }
 
+// --- Shared high-detail nautical fitting cache & helpers ---
+const _sharedMats = {};
+function sharedMat(key, factory) {
+  if (!_sharedMats[key]) {
+    const mat = factory();
+    mat.userData.shared = true;
+    _sharedMats[key] = mat;
+  }
+  return _sharedMats[key];
+}
+
+function addLiferaftCanister(group, x, y, z, rotY = 0) {
+  const whiteMat = sharedMat('raft_white', () => new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 }));
+  const strapMat = sharedMat('raft_strap', () => new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.5 }));
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = rotY;
+  addMesh(g, new THREE.BoxGeometry(0.32, 0.08, 0.56), strapMat, 0, 0.04, 0, { cast: false });
+  const drum = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.34, 6, 10), whiteMat);
+  drum.rotation.x = Math.PI / 2;
+  drum.position.set(0, 0.21, 0);
+  drum.castShadow = true;
+  g.add(drum);
+  [-0.14, 0.14].forEach((sz) => {
+    addMesh(g, new THREE.TorusGeometry(0.145, 0.015, 6, 10), strapMat, 0, 0.21, sz, { cast: false });
+  });
+  group.add(g);
+}
+
+function addLifeRing(group, x, y, z, rotY = 0) {
+  const orangeMat = sharedMat('ring_orange', () => new THREE.MeshStandardMaterial({ color: 0xff4d15, roughness: 0.35 }));
+  const whiteMat = sharedMat('ring_white', () => new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 }));
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = rotY;
+  addMesh(g, new THREE.TorusGeometry(0.14, 0.04, 8, 14), orangeMat, 0, 0, 0, { cast: false });
+  [0, Math.PI / 2, Math.PI, Math.PI * 1.5].forEach((a) => {
+    addMesh(g, new THREE.BoxGeometry(0.055, 0.085, 0.09), whiteMat, Math.cos(a) * 0.14, Math.sin(a) * 0.14, 0, { rz: a, cast: false });
+  });
+  group.add(g);
+}
+
+function addExteriorStaircase(group, x, y1, z1, y2, z2, stepMat, railMat) {
+  const dy = y2 - y1;
+  const dz = z2 - z1;
+  const len = Math.hypot(dy, dz);
+  if (len < 0.2) return;
+  const midY = (y1 + y2) / 2;
+  const midZ = (z1 + z2) / 2;
+  const angle = Math.atan2(dy, dz);
+  const g = new THREE.Group();
+  g.position.set(x, midY, midZ);
+  g.rotation.x = -angle;
+  addMesh(g, new THREE.BoxGeometry(0.24, 0.045, len), stepMat, 0, 0, 0, { cast: false });
+  [-0.12, 0.12].forEach((sx) => {
+    addMesh(g, new THREE.BoxGeometry(0.025, 0.03, len), railMat, sx, 0.24, 0, { cast: false });
+    addMesh(g, new THREE.BoxGeometry(0.025, 0.24, 0.025), railMat, sx, 0.12, -len * 0.42, { cast: false });
+    addMesh(g, new THREE.BoxGeometry(0.025, 0.24, 0.025), railMat, sx, 0.12, len * 0.42, { cast: false });
+  });
+  group.add(g);
+}
+
+function addMooringWinch(group, x, y, z, steelMat, ropeMat) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  addMesh(g, new THREE.BoxGeometry(0.76, 0.12, 0.52), steelMat, 0, 0.06, 0, { cast: false });
+  [-0.24, 0.24].forEach((dx) => {
+    addMesh(g, new THREE.CylinderGeometry(0.14, 0.14, 0.24, 12), ropeMat, dx, 0.24, 0, { rz: Math.PI / 2, cast: false });
+    addMesh(g, new THREE.CylinderGeometry(0.19, 0.19, 0.04, 12), steelMat, dx - 0.13, 0.24, 0, { rz: Math.PI / 2, cast: false });
+    addMesh(g, new THREE.CylinderGeometry(0.19, 0.19, 0.04, 12), steelMat, dx + 0.13, 0.24, 0, { rz: Math.PI / 2, cast: false });
+  });
+  addMesh(g, new THREE.BoxGeometry(0.18, 0.28, 0.34), steelMat, 0, 0.24, 0, { cast: false });
+  group.add(g);
+}
+
+function addDeckDoor(group, x, y, z, rotY = 0, frameMat, doorMat) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = rotY;
+  addMesh(g, new THREE.BoxGeometry(0.32, 0.56, 0.05), frameMat, 0, 0, 0, { cast: false });
+  addMesh(g, new THREE.BoxGeometry(0.24, 0.48, 0.06), doorMat, 0, 0, 0.01, { cast: false });
+  addMesh(g, new THREE.CylinderGeometry(0.045, 0.045, 0.07, 8), sharedMat('door_port', () => new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.8 })), 0, 0.11, 0.02, { rx: Math.PI / 2, cast: false });
+  group.add(g);
+}
+
+function addDeckVentCowl(group, x, y, z, rotY = 0, mat) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = rotY;
+  addMesh(g, new THREE.CylinderGeometry(0.08, 0.09, 0.34, 8), mat, 0, 0.17, 0, { cast: false });
+  addMesh(g, new THREE.SphereGeometry(0.11, 10, 8), mat, 0, 0.35, 0.02, { cast: false });
+  addMesh(g, new THREE.CylinderGeometry(0.1, 0.08, 0.1, 10), sharedMat('vent_mouth', () => new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8 })), 0, 0.35, 0.09, { rx: Math.PI / 2, cast: false });
+  group.add(g);
+}
+
+function addFunnelLadder(group, x, y1, y2, z, mat) {
+  const h = Math.max(0.4, y2 - y1);
+  const my = (y1 + y2) / 2;
+  [-0.1, 0.1].forEach((dx) => {
+    addMesh(group, new THREE.CylinderGeometry(0.014, 0.014, h, 5), mat, x + dx, my, z, { cast: false });
+  });
+  const rungs = Math.max(3, Math.floor(h / 0.24));
+  for (let i = 1; i < rungs; i++) {
+    addMesh(group, new THREE.BoxGeometry(0.22, 0.02, 0.02), mat, x, y1 + (h * i) / rungs, z, { cast: false });
+  }
+}
+
+function addWhipAntenna(group, x, y, z, height = 2.0, mat) {
+  addMesh(group, new THREE.CylinderGeometry(0.009, 0.024, height, 6), mat, x, y + height / 2, z, { cast: false });
+}
+
+function addFloodlightBar(group, x, y, z, yaw = 0, mat) {
+  const glowMat = sharedMat('flood_glow', () => new THREE.MeshBasicMaterial({ color: 0xfef9c3 }));
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = yaw;
+  addMesh(g, new THREE.BoxGeometry(0.48, 0.08, 0.1), mat, 0, 0, 0, { cast: false });
+  [-0.16, 0.16].forEach((dx) => {
+    addMesh(g, new THREE.BoxGeometry(0.12, 0.1, 0.12), mat, dx, -0.05, 0.04, { rx: 0.35, cast: false });
+    addMesh(g, new THREE.BoxGeometry(0.1, 0.07, 0.02), glowMat, dx, -0.06, 0.1, { rx: 0.35, cast: false });
+  });
+  group.add(g);
+}
+
+function addFiFiMonitor(group, x, y, z, yaw = 0) {
+  const redMat = sharedMat('fifi_red', () => new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.3, metalness: 0.25 }));
+  const chromeMat = sharedMat('fifi_chrome', () => new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.85 }));
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = yaw;
+  addMesh(g, new THREE.CylinderGeometry(0.08, 0.11, 0.28, 10), redMat, 0, 0.14, 0, { cast: false });
+  addMesh(g, new THREE.CylinderGeometry(0.05, 0.065, 0.42, 8), redMat, 0, 0.34, -0.14, { rx: Math.PI / 2 - 0.32, cast: false });
+  addMesh(g, new THREE.CylinderGeometry(0.038, 0.045, 0.12, 8), chromeMat, 0, 0.41, -0.35, { rx: Math.PI / 2 - 0.32, cast: false });
+  group.add(g);
+}
+
+function addBridgeWingDetail(group, sideX, y, z, whiteMat, darkMat, railMat) {
+  const side = Math.sign(sideX);
+  // Pelorus gyro-compass repeater pedestal
+  addMesh(group, new THREE.CylinderGeometry(0.06, 0.08, 0.42, 8), whiteMat, sideX, y + 0.21, z - 0.2, { cast: false });
+  addMesh(group, new THREE.CylinderGeometry(0.09, 0.09, 0.06, 10), darkMat, sideX, y + 0.44, z - 0.2, { cast: false });
+  // Wing searchlight
+  addMesh(group, new THREE.CylinderGeometry(0.08, 0.09, 0.2, 10), darkMat, sideX - side * 0.22, y + 0.38, z - 0.42, { rx: Math.PI / 2, cast: false });
+  // Orange SOLAS life ring clipped to bridge wing rail
+  addLifeRing(group, sideX + side * 0.06, y + 0.22, z + 0.25, Math.PI / 2);
+  // Short safety rail around cantilevered wing
+  addRailings(group, [[sideX, y, z - 0.56], [sideX, y, z + 0.56]], 0.3, railMat, 0.8);
+}
+
+function addCiwsMount(group, x, y, z) {
+  const whiteMat = sharedMat('ciws_white', () => new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.28, metalness: 0.12 }));
+  const darkMat = sharedMat('ciws_dark', () => new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.6 }));
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  addMesh(g, new THREE.CylinderGeometry(0.24, 0.28, 0.22, 12), darkMat, 0, 0.11, 0, { cast: false });
+  addMesh(g, new THREE.CapsuleGeometry(0.18, 0.32, 8, 12), whiteMat, 0, 0.44, 0);
+  addMesh(g, new THREE.CylinderGeometry(0.036, 0.042, 0.52, 8), darkMat, 0, 0.36, -0.32, { rx: Math.PI / 2 - 0.2 });
+  group.add(g);
+}
+
+function addDetailedRibTender(group, x, y, z, yaw = 0, scale = 1.0) {
+  const hullMat = sharedMat('rib_white', () => new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 }));
+  const tubeMat = sharedMat('rib_tube', () => new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 }));
+  const seatMat = sharedMat('rib_seat', () => new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.68 }));
+  const motorMat = sharedMat('rib_motor', () => new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.55 }));
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = yaw;
+  g.scale.setScalar(scale);
+  // Inflatable perimeter sponsons
+  [-0.22, 0.22].forEach((tx) => {
+    const tube = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.85, 6, 10), tubeMat);
+    tube.rotation.x = Math.PI / 2;
+    tube.position.set(tx, 0.1, 0);
+    g.add(tube);
+  });
+  addMesh(g, new THREE.BoxGeometry(0.4, 0.14, 0.96), hullMat, 0, 0.08, 0.02, { cast: false });
+  addMesh(g, new THREE.BoxGeometry(0.24, 0.22, 0.22), hullMat, 0, 0.24, -0.04, { cast: false });
+  addMesh(g, new THREE.BoxGeometry(0.26, 0.12, 0.24), seatMat, 0, 0.18, 0.24, { cast: false });
+  // Outboard motor
+  addMesh(g, new THREE.BoxGeometry(0.14, 0.26, 0.16), motorMat, 0, 0.22, 0.56, { cast: false });
+  group.add(g);
+}
+
+function addNavalHelicopter(group, x, y, z, yaw = 0) {
+  const heliMat = sharedMat('heli_gray', () => new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.45, metalness: 0.32 }));
+  const glassMat = sharedMat('heli_glass', () => new THREE.MeshStandardMaterial({ color: 0x0b1628, roughness: 0.08, metalness: 0.88 }));
+  const bladeMat = sharedMat('heli_blade', () => new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5, metalness: 0.4 }));
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = yaw;
+  // Fuselage + cockpit bubble
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.92, 8, 12), heliMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.set(0, 0.42, -0.15);
+  body.castShadow = true;
+  g.add(body);
+  addMesh(g, new THREE.BoxGeometry(0.46, 0.26, 0.36), glassMat, 0, 0.44, -0.68, { rx: 0.22, cast: false });
+  // Twin turbine nacelles
+  [-0.14, 0.14].forEach((nx) => {
+    addMesh(g, new THREE.CylinderGeometry(0.1, 0.1, 0.56, 8), heliMat, nx, 0.68, -0.08, { rx: Math.PI / 2, cast: false });
+  });
+  // Tail boom, vertical stabilizer & horizontal tailplane
+  addMesh(g, new THREE.BoxGeometry(0.14, 0.16, 1.32), heliMat, 0, 0.48, 1.0, { rx: -0.05 });
+  addMesh(g, new THREE.BoxGeometry(0.08, 0.52, 0.32), heliMat, 0, 0.72, 1.56, { rx: -0.22 });
+  addMesh(g, new THREE.BoxGeometry(0.68, 0.05, 0.18), heliMat, 0, 0.44, 1.48, { cast: false });
+  // Tail rotor
+  addMesh(g, new THREE.BoxGeometry(0.03, 0.48, 0.06), bladeMat, 0.08, 0.78, 1.62, { rx: 0.5, cast: false });
+  // Main rotor mast + 4 folded/ready blades
+  addMesh(g, new THREE.CylinderGeometry(0.05, 0.07, 0.26, 8), bladeMat, 0, 0.84, -0.18);
+  const rotor = new THREE.Group();
+  rotor.position.set(0, 0.96, -0.18);
+  rotor.rotation.y = 0.52;
+  addMesh(rotor, new THREE.BoxGeometry(2.65, 0.025, 0.11), bladeMat, 0, 0, 0);
+  addMesh(rotor, new THREE.BoxGeometry(0.11, 0.025, 2.65), bladeMat, 0, 0, 0);
+  g.add(rotor);
+  // Landing wheels / sponsons
+  [[-0.36, -0.28], [0.36, -0.28], [0, 1.32]].forEach(([wx, wz]) => {
+    addMesh(g, new THREE.CylinderGeometry(0.09, 0.09, 0.08, 10), bladeMat, wx, 0.1, wz, { rz: Math.PI / 2, cast: false });
+  });
+  group.add(g);
+}
+
 function getCruiseBalconyTexture(decks = 5, cols = 12, baseHex = 0xf8fafc) {
   const colorStr = `#${baseHex.toString(16).padStart(6, '0')}`;
   return makeCanvasTexture(`cruise_balcony_${colorStr}_${decks}x${cols}`, 512, 256, (ctx, w, h) => {
@@ -623,62 +950,83 @@ function getCruiseBalconyTexture(decks = 5, cols = 12, baseHex = 0xf8fafc) {
 
 function getHelipadTexture() {
   return makeCanvasTexture('naval_helipad', 256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#363d47';
+    ctx.fillStyle = '#323942';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle non-skid grit speckle
-    for (let i = 0; i < 450; i++) {
+    // Subtle non-skid grit speckle & rotor-wash wear ring
+    for (let i = 0; i < 650; i++) {
       const px = (i * 83) % w;
       const py = (i * 47) % h;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.08)';
       ctx.fillRect(px, py, 2, 2);
     }
+    ctx.strokeStyle = 'rgba(15,23,42,0.28)';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 54, 0, Math.PI * 2);
+    ctx.stroke();
 
-    // Perimeter deck edge markings
+    // Perimeter deck edge markings & landing corner lights
     ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 6;
     ctx.strokeRect(18, 18, w - 36, h - 36);
+    [[26, 26], [w - 26, 26], [26, h - 26], [w - 26, h - 26], [w / 2, 24], [w / 2, h - 24]].forEach(([lx, ly]) => {
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill();
+    });
 
-    // Yellow landing circle
+    // Yellow landing circle + white approach lineup stripe
     ctx.beginPath();
     ctx.arc(w / 2, h / 2, 74, 0, Math.PI * 2);
     ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 8;
     ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(w / 2 - 4, 24, 8, 28);
 
-    // Crisp white landing 'H'
+    // Crisp white landing 'H' + tie-down padeyes
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(w / 2 - 32, h / 2 - 44, 15, 88);
     ctx.fillRect(w / 2 + 17, h / 2 - 44, 15, 88);
     ctx.fillRect(w / 2 - 32, h / 2 - 8, 64, 16);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath(); ctx.arc(w / 2 + Math.cos(a) * 90, h / 2 + Math.sin(a) * 90, 3.2, 0, Math.PI * 2); ctx.fill();
+    }
   }, { srgb: true });
 }
 
 function getSailTexture(isDark = false) {
   return makeCanvasTexture(`modern_sail_${isDark ? 'd' : 'l'}`, 256, 512, (ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, isDark ? '#e2e8f0' : '#ffffff');
-    grad.addColorStop(0.65, isDark ? '#cbd5e1' : '#f1f5f9');
-    grad.addColorStop(1, isDark ? '#94a3b8' : '#e2e8f0');
+    grad.addColorStop(0, isDark ? '#e8edf3' : '#ffffff');
+    grad.addColorStop(0.6, isDark ? '#cbd5e1' : '#f1f5f9');
+    grad.addColorStop(1, isDark ? '#94a3b8' : '#dde5ee');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle laminate panel seams & horizontal carbon battens
-    ctx.strokeStyle = 'rgba(51, 65, 85, 0.22)';
-    ctx.lineWidth = 2;
-    for (let i = 1; i <= 5; i++) {
-      const y = (h * i) / 6;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
+    // Diagonal radial laminate load lines
+    ctx.strokeStyle = 'rgba(71, 85, 105, 0.14)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 10; i++) {
+      ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(w, (h * i) / 9); ctx.stroke();
     }
 
-    // Modern racing-cruising accent stripes near foot/leech
-    ctx.fillStyle = 'rgba(255, 77, 21, 0.72)';
-    ctx.fillRect(0, h * 0.78, w, h * 0.025);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
-    ctx.fillRect(0, h * 0.82, w, h * 0.015);
+    // Crisp full-length horizontal carbon battens
+    for (let i = 1; i <= 5; i++) {
+      const y = (h * i) / 6;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(15, 23, 42, 0.65)' : 'rgba(51, 65, 85, 0.35)';
+      ctx.fillRect(0, y - 2, w, 4);
+    }
+
+    // High-visibility camber draft stripes + modern racing insignia near foot/head
+    ctx.fillStyle = 'rgba(255, 77, 21, 0.8)';
+    ctx.fillRect(0, h * 0.78, w, h * 0.022);
+    ctx.fillRect(w * 0.08, h * 0.36, w * 0.82, h * 0.01);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+    ctx.fillRect(0, h * 0.815, w, h * 0.014);
+    ctx.fillRect(w * 0.16, h * 0.18, w * 0.32, h * 0.014);
   }, { srgb: true });
 }
 
@@ -917,11 +1265,13 @@ export function buildCargoModel(group, isDark) {
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.45 });
   const funnelMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.34, metalness: 0.15 });
 
-  const containerColors = [0x0284c7, 0xf59e0b, 0x059669, 0xdc2626, 0xf1f5f9, 0x4f46e5];
+  const containerColors = [0x0284c7, 0xf59e0b, 0x059669, 0xdc2626, 0x4f46e5, 0x0f766e];
   const containerMats = containerColors.map((hex) => {
     const t = getContainerTextures(hex);
-    return new THREE.MeshStandardMaterial({ map: t.map, bumpMap: t.bumpMap, bumpScale: 0.045, roughness: 0.45, metalness: 0.18 });
+    return new THREE.MeshStandardMaterial({ map: t.map, bumpMap: t.bumpMap, bumpScale: 0.05, roughness: 0.44, metalness: 0.18 });
   });
+  const reeferMat = new THREE.MeshStandardMaterial({ map: getReeferContainerTexture(), roughness: 0.34, metalness: 0.14 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.85 });
 
   // Curved lower anti-fouling hull + bulbous bow
   const lowerStations = [
@@ -965,54 +1315,75 @@ export function buildCargoModel(group, isDark) {
   addMesh(group, new THREE.BoxGeometry(0.18, 0.55, 0.7), whiteMat, -1.2, 2.48, -9.55, { ry: 0.45 });
   addMesh(group, new THREE.BoxGeometry(0.18, 0.55, 0.7), whiteMat, 1.2, 2.48, -9.55, { ry: -0.45 });
 
-  // Bow jackstaff, anchors & mooring bitts
+  // Bow jackstaff, anchors, mooring winches, cowl vents & bitts
   addMesh(group, new THREE.CylinderGeometry(0.035, 0.055, 1.7, 8), steelMat, 0, 3.45, -12.6);
   addBowerAnchors(group, 1.12, 1.82, -11.8, darkSteelMat);
+  addMooringWinch(group, -0.78, 2.38, -10.85, darkSteelMat, ropeMat);
+  addMooringWinch(group, 0.78, 2.38, -10.85, darkSteelMat, ropeMat);
+  addMooringWinch(group, 0, 2.11, 10.45, darkSteelMat, ropeMat);
+  addDeckVentCowl(group, -1.45, 2.12, 6.2, 0.4, whiteMat);
+  addDeckVentCowl(group, 1.45, 2.12, 6.2, -0.4, whiteMat);
   addBollards(group, [[-1.3, 2.25, -10.8], [1.3, 2.25, -10.8], [-1.3, 2.15, 10.6], [1.3, 2.15, 10.6]], darkSteelMat);
   addRailings(group, [[-1.95, 2.15, 10.8], [-1.95, 2.15, -8.5], [-1.52, 2.38, -11.2], [0, 2.68, -13.0], [1.52, 2.38, -11.2], [1.95, 2.15, -8.5], [1.95, 2.15, 10.8]], 0.24, steelMat, 2.0);
 
-  // Corrugated container stacks (6 bays, 3 columns wide, realistic stepped heights)
+  // Corrugated container stacks (6 bays, 3 columns wide, white reefer units on aft bay)
   const bayZs = [-8.2, -5.6, -3.0, -0.4, 2.2, 4.8];
   let idx = 0;
   bayZs.forEach((bz, bayIdx) => {
-    // Inter-bay steel lashing bridge
+    // Inter-bay steel lashing bridge & corner walkway stanchions
     addMesh(group, new THREE.BoxGeometry(3.88, 0.65, 0.1), steelMat, 0, 2.52, bz - 1.22, { cast: false });
     [-1.22, 0, 1.22].forEach((bx, colIdx) => {
       const tiers = bayIdx === 0 ? 2 : (bayIdx === 5 ? 3 : ((colIdx === 1 && bayIdx % 2 === 0) ? 4 : 3));
       for (let t = 0; t < tiers; t++) {
-        const mat = containerMats[(idx++) % containerMats.length];
+        const mat = bayIdx === 4 && t === 0 ? reeferMat : containerMats[(idx++) % containerMats.length];
         addMesh(group, new THREE.BoxGeometry(1.12, 0.66, 2.24), mat, bx, 2.48 + t * 0.69, bz);
       }
     });
   });
 
-  // Multi-tier sculpted aft superstructure
+  // Multi-tier sculpted aft superstructure + exterior companionway stairs & watertight doors
   addMesh(group, new THREE.BoxGeometry(3.65, 1.25, 3.0), accomMat, 0, 2.75, 7.6);
   addMesh(group, new THREE.BoxGeometry(3.45, 1.1, 2.55), accomMat, 0, 3.92, 7.55);
   addMesh(group, new THREE.BoxGeometry(3.2, 0.85, 2.25), accomMat, 0, 4.88, 7.5);
+  addExteriorStaircase(group, -1.86, 2.12, 6.7, 3.36, 8.2, darkSteelMat, steelMat);
+  addExteriorStaircase(group, 1.86, 2.12, 6.7, 3.36, 8.2, darkSteelMat, steelMat);
+  addExteriorStaircase(group, -1.76, 3.36, 8.15, 4.46, 6.95, darkSteelMat, steelMat);
+  addExteriorStaircase(group, 1.76, 3.36, 8.15, 4.46, 6.95, darkSteelMat, steelMat);
+  addDeckDoor(group, -0.95, 2.46, 6.09, Math.PI, darkSteelMat, whiteMat);
+  addDeckDoor(group, 0.95, 2.46, 6.09, Math.PI, darkSteelMat, whiteMat);
+  addLiferaftCanister(group, -1.78, 4.48, 8.55, 0);
+  addLiferaftCanister(group, 1.78, 4.48, 8.55, 0);
 
-  // Full-beam cantilevered bridge wings with diagonal support struts
+  // Full-beam cantilevered bridge wings with diagonal support struts, pelorus & life rings
   addMesh(group, new THREE.BoxGeometry(4.75, 0.26, 1.3), whiteMat, 0, 5.42, 7.15);
   [-1.85, 1.85].forEach((wx) => {
     addMesh(group, new THREE.BoxGeometry(0.12, 1.15, 0.12), steelMat, wx, 4.88, 7.15, { rz: wx < 0 ? 0.42 : -0.42 });
   });
+  addBridgeWingDetail(group, -2.28, 5.56, 7.15, whiteMat, darkSteelMat, steelMat);
+  addBridgeWingDetail(group, 2.28, 5.56, 7.15, whiteMat, darkSteelMat, steelMat);
   addMesh(group, new THREE.BoxGeometry(3.25, 0.85, 1.8), whiteMat, 0, 5.82, 7.18);
+  // Crisp glare visor overhang above bridge glazing
+  addMesh(group, new THREE.BoxGeometry(3.38, 0.08, 0.34), whiteMat, 0, 6.22, 6.24, { cast: false });
   addMesh(group, new THREE.BoxGeometry(3.05, 0.36, 0.08), bridgeGlassMat, 0, 5.95, 6.26, { cast: false });
   [-1.63, 1.63].forEach((gx) => {
     addMesh(group, new THREE.BoxGeometry(0.08, 0.36, 1.35), bridgeGlassMat, gx, 5.95, 6.95, { cast: false });
   });
 
-  // Bridge roof: radar mast, dual rotating scanners, satcoms
+  // Bridge roof: radar mast, dual rotating scanners, satcoms & VHF whips
   addMesh(group, new THREE.CylinderGeometry(0.08, 0.14, 1.9, 10), whiteMat, 0, 7.18, 7.35);
   addMesh(group, new THREE.BoxGeometry(1.5, 0.07, 0.08), steelMat, 0, 7.45, 7.35);
   addRotatingRadar(group, 0, 7.98, 7.35, 1.35, whiteMat, 2.8);
   addRotatingRadar(group, -0.58, 6.38, 7.15, 0.9, steelMat, 3.6);
+  addWhipAntenna(group, -1.35, 6.24, 7.75, 2.15, steelMat);
+  addWhipAntenna(group, 1.35, 6.24, 7.75, 1.9, steelMat);
+  addFloodlightBar(group, 0, 6.3, 6.32, Math.PI, darkSteelMat);
   addSatcomDome(group, 0.82, 6.26, 6.85, 0.24);
   addSatcomDome(group, 0.82, 6.26, 7.65, 0.18);
 
-  // Solid machinery casing supporting streamlined coaxial funnel
+  // Solid machinery casing supporting streamlined coaxial funnel + safety ladder
   addMesh(group, new THREE.BoxGeometry(2.15, 2.35, 2.05), whiteMat, 0, 3.3, 8.92);
   addCasingDetails(group, 2.15, 2.35, 2.05, 0, 3.3, 8.92, darkSteelMat, steelMat);
+  addFunnelLadder(group, 0, 2.12, 4.46, 9.98, steelMat);
   addFunnelAssembly(group, {
     x: 0,
     baseY: 4.44,
@@ -1054,6 +1425,7 @@ export function buildLakerModel(group, isDark) {
   const craneBlueMat = new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.38, metalness: 0.35 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.4, metalness: 0.55 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.85 });
 
   // Classic full-form Great Lakes blunt bow + long parallel midbody
   const lowerStations = [
@@ -1088,27 +1460,44 @@ export function buildLakerModel(group, isDark) {
   ];
   addMesh(group, createLoftedHullGeometry(upperStations), hullMat);
 
-  // Spar deck (classic iron-oxide red Great Lakes working deck)
+  // Spar deck (classic iron-oxide red Great Lakes working deck) + winches + deck rails + floodlights
   addMesh(group, new THREE.BoxGeometry(3.85, 0.1, 20.6), sparDeckMat, 0, 2.0, -0.5, { cast: false });
   addBowerAnchors(group, 1.38, 1.72, -12.2, darkMat);
+  addMooringWinch(group, -0.82, 2.06, -11.45, darkMat, ropeMat);
+  addMooringWinch(group, 0.82, 2.06, -11.45, darkMat, ropeMat);
+  addMooringWinch(group, 0, 2.05, 11.75, darkMat, ropeMat);
   addBollards(group, [[-1.4, 2.12, -11.4], [1.4, 2.12, -11.4], [-1.4, 2.05, 11.8], [1.4, 2.05, 11.8]], darkMat);
   addMesh(group, new THREE.CylinderGeometry(0.035, 0.05, 1.5, 8), whiteMat, 0, 3.1, -12.9);
+  [-1.62, 1.62].forEach((rx) => {
+    addMesh(group, new THREE.BoxGeometry(0.07, 0.07, 19.2), steelMat, rx, 2.06, -0.6, { cast: false });
+    [-6.5, -1.0, 4.5].forEach((lz) => {
+      addMesh(group, new THREE.CylinderGeometry(0.025, 0.03, 1.05, 6), whiteMat, rx + Math.sign(rx) * 0.22, 2.52, lz, { cast: false });
+      addFloodlightBar(group, rx + Math.sign(rx) * 0.22, 3.06, lz, rx < 0 ? Math.PI / 2 : -Math.PI / 2, darkMat);
+    });
+  });
 
-  // Row of 13 ribbed Great Lakes steel hatch covers + coamings
+  // Row of 13 ribbed Great Lakes steel hatch covers + coamings + dog clamps
   for (let i = 0; i < 13; i++) {
     const hz = -9.4 + i * 1.4;
     addMesh(group, new THREE.BoxGeometry(2.85, 0.24, 1.1), hatchMat, 0, 2.15, hz);
     addMesh(group, new THREE.BoxGeometry(2.92, 0.05, 0.14), whiteMat, 0, 2.28, hz - 0.35, { cast: false });
     addMesh(group, new THREE.BoxGeometry(2.92, 0.05, 0.14), whiteMat, 0, 2.28, hz + 0.35, { cast: false });
+    [-1.46, 1.46].forEach((cx) => {
+      addMesh(group, new THREE.BoxGeometry(0.06, 0.14, 0.08), whiteMat, cx, 2.14, hz, { cast: false });
+    });
   }
 
-  // Traveling hatch crane ("Iron Deckhand") riding rails beside hatches
+  // Traveling hatch crane ("Iron Deckhand") riding rails beside hatches + operator cab + spreader hooks
   const craneZ = -4.2;
   [-1.62, 1.62].forEach((cx) => {
     addMesh(group, new THREE.BoxGeometry(0.18, 1.25, 0.24), craneBlueMat, cx, 2.65, craneZ);
+    addMesh(group, new THREE.BoxGeometry(0.24, 0.16, 0.56), darkMat, cx, 2.1, craneZ, { cast: false });
   });
   addMesh(group, new THREE.BoxGeometry(3.45, 0.24, 0.42), craneBlueMat, 0, 3.3, craneZ);
-  addMesh(group, new THREE.BoxGeometry(0.42, 0.36, 0.42), whiteMat, 0.6, 3.55, craneZ);
+  addMesh(group, new THREE.BoxGeometry(0.46, 0.42, 0.46), whiteMat, 0.62, 3.58, craneZ);
+  addMesh(group, new THREE.BoxGeometry(0.32, 0.22, 0.05), bridgeGlassMat, 0.62, 3.62, craneZ - 0.24, { cast: false });
+  addMesh(group, new THREE.CylinderGeometry(0.018, 0.018, 0.65, 6), darkMat, 0, 2.9, craneZ, { cast: false });
+  addMesh(group, new THREE.BoxGeometry(1.4, 0.08, 0.16), craneBlueMat, 0, 2.58, craneZ, { cast: false });
 
   // Iconic Aft Self-Unloading A-Frame Tower & Hinged Conveyor Boom
   [-0.95, 0.95].forEach((ax) => {
@@ -1122,9 +1511,11 @@ export function buildLakerModel(group, isDark) {
   boomGroup.rotation.x = 0.09; // angled gently upward forward
   boomGroup.rotation.y = 0.04; // slight realistic offset off centerline
   const boomLen = 14.8;
-  // Conveyor trough belt
+  // Conveyor trough belt + tip discharge chute hood
   addMesh(boomGroup, new THREE.BoxGeometry(0.68, 0.24, boomLen), whiteMat, 0, 0, -boomLen / 2);
   addMesh(boomGroup, new THREE.BoxGeometry(0.46, 0.1, boomLen - 0.3), darkMat, 0, 0.15, -boomLen / 2, { cast: false });
+  addMesh(boomGroup, new THREE.BoxGeometry(0.84, 0.56, 0.64), craneBlueMat, 0, 0.08, -boomLen + 0.18);
+  addMesh(boomGroup, new THREE.CylinderGeometry(0.24, 0.3, 0.65, 10), darkMat, 0, -0.32, -boomLen + 0.18);
   // Lattice side trusses
   [-0.36, 0.36].forEach((tx) => {
     addMesh(boomGroup, new THREE.BoxGeometry(0.06, 0.06, boomLen), steelMat, tx, 0.46, -boomLen / 2);
@@ -1148,24 +1539,35 @@ export function buildLakerModel(group, isDark) {
   });
   group.add(boomGroup);
 
-  // Towering Great Lakes Aft Accommodation House & Pilothouse
+  // Towering Great Lakes Aft Accommodation House & Pilothouse + stairs, wings & liferafts
   addMesh(group, new THREE.BoxGeometry(3.6, 1.3, 3.0), accomMat, 0, 2.7, 9.8);
   addMesh(group, new THREE.BoxGeometry(3.35, 1.25, 2.5), accomMat, 0, 3.95, 9.95);
+  addExteriorStaircase(group, -1.84, 2.04, 8.95, 3.36, 10.35, darkMat, steelMat);
+  addExteriorStaircase(group, 1.84, 2.04, 8.95, 3.36, 10.35, darkMat, steelMat);
+  addLiferaftCanister(group, -1.78, 3.38, 11.2, 0);
+  addLiferaftCanister(group, 1.78, 3.38, 11.2, 0);
+  addDeckDoor(group, 0.9, 2.42, 8.29, Math.PI, darkMat, whiteMat);
   addMesh(group, new THREE.BoxGeometry(4.5, 0.26, 1.25), whiteMat, 0, 4.7, 9.55);
+  addBridgeWingDetail(group, -2.14, 4.84, 9.55, whiteMat, darkMat, steelMat);
+  addBridgeWingDetail(group, 2.14, 4.84, 9.55, whiteMat, darkMat, steelMat);
   addMesh(group, new THREE.BoxGeometry(3.2, 0.85, 1.7), whiteMat, 0, 5.15, 9.6);
+  addMesh(group, new THREE.BoxGeometry(3.32, 0.07, 0.3), whiteMat, 0, 5.56, 8.72, { cast: false });
   addMesh(group, new THREE.BoxGeometry(3.0, 0.36, 0.08), bridgeGlassMat, 0, 5.28, 8.74, { cast: false });
   [-1.61, 1.61].forEach((gx) => {
     addMesh(group, new THREE.BoxGeometry(0.08, 0.36, 1.25), bridgeGlassMat, gx, 5.28, 9.35, { cast: false });
   });
 
-  // Radar mast, rotating scanners & classic swept laker smokestack
+  // Radar mast, rotating scanners, whips & classic swept laker smokestack
   addMesh(group, new THREE.CylinderGeometry(0.07, 0.12, 1.85, 10), whiteMat, 0, 6.48, 9.75);
   addRotatingRadar(group, 0, 7.25, 9.75, 1.35, whiteMat, 2.6);
+  addWhipAntenna(group, -1.2, 5.58, 10.15, 2.0, steelMat);
+  addWhipAntenna(group, 1.2, 5.58, 10.15, 1.7, steelMat);
   addSatcomDome(group, 0.82, 5.62, 9.3, 0.22);
 
-  // Solid aft engine casing + grounded streamlined laker smokestack
+  // Solid aft engine casing + grounded streamlined laker smokestack + ladder
   addMesh(group, new THREE.BoxGeometry(2.3, 2.3, 1.9), whiteMat, 0, 3.16, 11.15);
   addCasingDetails(group, 2.3, 2.3, 1.9, 0, 3.16, 11.15, darkMat, steelMat);
+  addFunnelLadder(group, 0, 2.05, 4.3, 12.14, steelMat);
   addFunnelAssembly(group, {
     x: 0,
     baseY: 4.28,
@@ -1205,6 +1607,7 @@ export function buildTankerModel(group, isDark) {
   const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.36, metalness: 0.25 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.45 });
   const blackMat = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.55 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.85 });
 
   const lowerStations = [
     { z: 11.4, wb: 0.9, wm: 1.5, wt: 1.72, yb: 0.06, yt: 0.72 },
@@ -1235,10 +1638,16 @@ export function buildTankerModel(group, isDark) {
     addMesh(group, new THREE.BoxGeometry(0.1, 0.14, 16.4), hullMat, cx, 2.18, -0.4);
   });
 
-  // Elevated centerline grated catwalk + safety railings
+  // Elevated centerline grated catwalk + safety railings + red fire-fighting foam monitors
   addMesh(group, new THREE.BoxGeometry(0.62, 0.12, 14.4), whiteMat, 0, 2.38, -1.6);
   addRailings(group, [[-0.29, 2.44, 5.4], [-0.29, 2.44, -8.6]], 0.28, steelMat, 1.5);
   addRailings(group, [[0.29, 2.44, 5.4], [0.29, 2.44, -8.6]], 0.28, steelMat, 1.5);
+  [-5.6, -1.4, 2.8].forEach((mz) => {
+    addFiFiMonitor(group, 0, 2.44, mz, 0);
+  });
+  // Pressure-vacuum vapor recovery mast (PV mast) midships
+  addMesh(group, new THREE.CylinderGeometry(0.09, 0.12, 2.85, 8), yellowMat, 0, 3.55, -5.2);
+  addMesh(group, new THREE.BoxGeometry(0.55, 0.1, 0.12), whiteMat, 0, 4.92, -5.2, { cast: false });
 
   // Parallel product pipelines + cross-manifold station
   [-1.25, -0.92, 0.92, 1.25].forEach((px, i) => {
@@ -1267,34 +1676,50 @@ export function buildTankerModel(group, isDark) {
     addMesh(group, new THREE.BoxGeometry(0.11, 0.13, 1.5), yellowMat, x + s * 0.35, 3.9, -3.75, { rx: -0.45 });
   });
 
-  // Bow anchors, jackstaff & railings
+  // Bow anchors, mooring winches, jackstaff & railings
   addBowerAnchors(group, 1.24, 1.85, -11.9, blackMat);
+  addMooringWinch(group, -0.85, 2.35, -10.85, blackMat, ropeMat);
+  addMooringWinch(group, 0.85, 2.35, -10.85, blackMat, ropeMat);
+  addMooringWinch(group, -0.95, 2.11, 10.25, blackMat, ropeMat);
+  addMooringWinch(group, 0.95, 2.11, 10.25, blackMat, ropeMat);
   addMesh(group, new THREE.CylinderGeometry(0.035, 0.055, 1.65, 8), steelMat, 0, 3.45, -12.7);
   addBollards(group, [[-1.3, 2.25, -10.8], [1.3, 2.25, -10.8], [-1.45, 2.15, 10.6], [1.45, 2.15, 10.6]], blackMat);
   addRailings(group, [[-2.12, 2.12, 10.8], [-2.12, 2.12, -8.6], [-1.65, 2.4, -11.4], [0, 2.66, -13.0], [1.65, 2.4, -11.4], [2.12, 2.12, -8.6], [2.12, 2.12, 10.8]], 0.24, steelMat, 2.0);
 
-  // Aft tower with full-beam bridge wings
+  // Aft tower with full-beam bridge wings, exterior stairs, liferafts, pelorus & visor
   addMesh(group, new THREE.BoxGeometry(3.85, 1.3, 3.0), accomMat, 0, 2.75, 7.6);
   addMesh(group, new THREE.BoxGeometry(3.6, 1.05, 2.55), accomMat, 0, 3.92, 7.5);
+  addExteriorStaircase(group, -1.96, 2.12, 6.75, 3.38, 8.2, blackMat, steelMat);
+  addExteriorStaircase(group, 1.96, 2.12, 6.75, 3.38, 8.2, blackMat, steelMat);
+  addLiferaftCanister(group, -1.85, 3.4, 8.5, 0);
+  addLiferaftCanister(group, 1.85, 3.4, 8.5, 0);
+  addDeckDoor(group, -1.0, 2.46, 6.09, Math.PI, blackMat, whiteMat);
+  addDeckDoor(group, 1.0, 2.46, 6.09, Math.PI, blackMat, whiteMat);
   addMesh(group, new THREE.BoxGeometry(4.95, 0.26, 1.35), whiteMat, 0, 4.55, 7.1);
   [-1.95, 1.95].forEach((wx) => {
     addMesh(group, new THREE.BoxGeometry(0.12, 1.15, 0.12), steelMat, wx, 4.02, 7.1, { rz: wx < 0 ? 0.44 : -0.44 });
   });
+  addBridgeWingDetail(group, -2.38, 4.68, 7.1, whiteMat, blackMat, steelMat);
+  addBridgeWingDetail(group, 2.38, 4.68, 7.1, whiteMat, blackMat, steelMat);
   addMesh(group, new THREE.BoxGeometry(3.4, 0.85, 1.85), whiteMat, 0, 5.05, 7.15);
+  addMesh(group, new THREE.BoxGeometry(3.52, 0.08, 0.32), whiteMat, 0, 5.46, 6.2, { cast: false });
   addMesh(group, new THREE.BoxGeometry(3.15, 0.36, 0.08), bridgeGlassMat, 0, 5.18, 6.21, { cast: false });
   [-1.71, 1.71].forEach((gx) => {
     addMesh(group, new THREE.BoxGeometry(0.08, 0.36, 1.35), bridgeGlassMat, gx, 5.18, 6.9, { cast: false });
   });
 
-  // Mast, rotating radar, twin funnels & freefall lifeboat
+  // Mast, rotating radar, whips, twin funnels & freefall lifeboat
   addMesh(group, new THREE.CylinderGeometry(0.08, 0.13, 1.8, 10), whiteMat, 0, 6.38, 7.3);
   addRotatingRadar(group, 0, 7.12, 7.3, 1.35, whiteMat, 2.5);
+  addWhipAntenna(group, -1.42, 5.48, 7.65, 2.1, steelMat);
+  addWhipAntenna(group, 1.42, 5.48, 7.65, 1.85, steelMat);
   addSatcomDome(group, 0.88, 5.48, 6.85, 0.24);
   addSatcomDome(group, -0.88, 5.48, 6.85, 0.22);
 
-  // Solid aft machinery casing supporting twin grounded streamlined funnels
+  // Solid aft machinery casing supporting twin grounded streamlined funnels + ladder
   addMesh(group, new THREE.BoxGeometry(3.2, 2.05, 1.8), whiteMat, 0, 3.12, 8.92);
   addCasingDetails(group, 3.2, 2.05, 1.8, 0, 3.12, 8.92, blackMat, steelMat);
+  addFunnelLadder(group, 0, 2.12, 4.14, 9.86, steelMat);
   [-1.02, 1.02].forEach((fx) => {
     addFunnelAssembly(group, {
       x: fx,
@@ -1411,9 +1836,14 @@ export function buildYachtModel(group, isDark) {
   addMesh(group, new THREE.BoxGeometry(3.45, 0.18, 1.85), teakMat, 0, 0.66, 9.85, { cast: false });
   addRailings(group, [[-1.65, 0.75, 9.6], [-1.65, 0.75, 10.65], [1.65, 0.75, 10.65], [1.65, 0.75, 9.6]], 0.22, chromeMat, 1.2);
 
-  // Small white RIB tender parked on beach club swim platform
-  addMesh(group, new THREE.CapsuleGeometry(0.22, 0.95, 8, 12), solidPearlMat, 0, 0.92, 10.0, { rz: Math.PI / 2 });
-  addMesh(group, new THREE.BoxGeometry(0.75, 0.14, 0.26), cushionMat, 0, 0.98, 10.0);
+  // Detailed inflatable RIB tender parked on beach club swim platform + liferafts
+  addDetailedRibTender(group, 0, 0.78, 10.0, Math.PI / 2, 1.05);
+  addLiferaftCanister(group, -1.4, 3.3, 4.35, 0);
+  addLiferaftCanister(group, 1.4, 3.3, 4.35, 0);
+  addExteriorStaircase(group, 1.56, 2.1, 6.3, 3.28, 4.5, teakMat, chromeMat);
+  addExteriorStaircase(group, -1.48, 3.28, 3.4, 4.32, 1.8, teakMat, chromeMat);
+  addWhipAntenna(group, -1.05, 5.12, 1.7, 1.85, chromeMat);
+  addWhipAntenna(group, 1.05, 5.12, 1.7, 1.85, chromeMat);
   addSternLightPole(group, 0, 0.75, 1.25, 10.65, chromeMat);
   addNavLights(group, [-1.56, 4.35, -2.5], [1.56, 4.35, -2.5], [0, 6.65, 1.72], [0, 1.25, 10.65]);
 }
@@ -1491,9 +1921,19 @@ export function buildTugModel(group, isDark) {
     addMesh(group, new THREE.BoxGeometry(0.08, 0.65, 2.4), glassMat, gx, 3.82, -2.3, { cast: false });
   });
 
-  // Roof mast, rotating radar, searchlights & twin high-rise exhaust stacks
+  // Roof mast, rotating radar, FiFi fire-fighting water cannons, searchlights, liferafts & twin stacks
   addMesh(group, new THREE.BoxGeometry(3.05, 0.12, 2.85), whiteMat, 0, 4.32, -2.3);
   addRailings(group, [[-1.45, 4.38, -3.6], [1.45, 4.38, -3.6], [1.45, 4.38, -1.0], [-1.45, 4.38, -1.0], [-1.45, 4.38, -3.6]], 0.2, steelMat, 1.4);
+  addFiFiMonitor(group, -1.15, 4.38, -3.2, 0);
+  addFiFiMonitor(group, 1.15, 4.38, -3.2, 0);
+  addLiferaftCanister(group, -1.78, 3.12, -2.6, Math.PI / 2);
+  addLiferaftCanister(group, 1.78, 3.12, -2.6, -Math.PI / 2);
+  addLifeRing(group, -1.66, 2.75, -1.05, Math.PI / 2);
+  addLifeRing(group, 1.66, 2.75, -1.05, Math.PI / 2);
+  addDeckDoor(group, -1.65, 2.42, -3.2, Math.PI / 2, steelMat, whiteMat);
+  addDeckDoor(group, 1.65, 2.42, -3.2, -Math.PI / 2, steelMat, whiteMat);
+  addWhipAntenna(group, -1.15, 4.38, -1.35, 1.7, steelMat);
+  addWhipAntenna(group, 1.15, 4.38, -1.35, 1.5, steelMat);
   addMesh(group, new THREE.CylinderGeometry(0.06, 0.1, 1.75, 10), steelMat, 0, 5.18, -2.3);
   addRotatingRadar(group, 0, 5.95, -2.3, 1.15, whiteMat, 3.1);
   [-0.85, 0.85].forEach((sx) => {
@@ -1586,9 +2026,22 @@ export function buildFishingModel(group, isDark) {
     addMesh(group, new THREE.BoxGeometry(0.08, 0.48, 2.05), glassMat, gx, 3.82, -3.55, { cast: false });
   });
 
-  // Tripod aluminum radar mast + rotating scanner + floodlights
+  // Tripod aluminum radar mast + rotating scanner + fishing light bar + liferafts & life rings
   addMesh(group, new THREE.CylinderGeometry(0.06, 0.09, 2.0, 10), steelMat, 0, 5.18, -3.45);
   addRotatingRadar(group, 0, 6.08, -3.45, 1.1, whiteMat, 3.0);
+  addFloodlightBar(group, 0, 5.25, 7.05, Math.PI, steelMat);
+  addFloodlightBar(group, 0, 4.28, -2.5, 0, steelMat);
+  addLiferaftCanister(group, -1.32, 3.24, -2.2, 0);
+  addLifeRing(group, -1.49, 2.75, -3.6, Math.PI / 2);
+  addLifeRing(group, 1.49, 2.75, -3.6, Math.PI / 2);
+  addWhipAntenna(group, -1.05, 4.2, -2.6, 1.85, steelMat);
+  addWhipAntenna(group, 1.05, 4.2, -2.6, 1.65, steelMat);
+  // Trawler wheelhouse brow visor
+  addMesh(group, new THREE.BoxGeometry(2.74, 0.07, 0.34), whiteMat, 0, 4.18, -4.78, { cast: false });
+  // Port & starboard hanging steel otter-board trawl doors at stern quarters
+  [-1.82, 1.82].forEach((tx) => {
+    addMesh(group, new THREE.BoxGeometry(0.08, 0.85, 1.25), steelMat, tx, 2.28, 6.1, { rz: Math.sign(tx) * 0.14 });
+  });
   // Grounded trawler funnel with flanged collar on cabin roof
   addMesh(group, new THREE.BoxGeometry(0.76, 0.14, 0.92), steelMat, 0.95, 3.24, -2.05);
   addFunnelAssembly(group, {
@@ -1719,12 +2172,26 @@ export function buildSailboatModel(group, isDark) {
     addMesh(group, new THREE.BoxGeometry(0.85, 0.08, 0.85), glassMat, 0, 1.98, hz, { cast: false });
   });
 
-  // Modern recessed cockpit, table, twin carbon helm wheels & open transom swim step
+  // Modern recessed cockpit, table, twin carbon helm wheels, sheet winches & coachroof dodger
   addMesh(group, new THREE.BoxGeometry(2.9, 0.1, 4.6), teakMat, 0, 1.72, 5.6, { cast: false });
+  // Protective curved sprayhood dodger over companionway
+  const dodgerMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72 });
+  addMesh(group, new THREE.BoxGeometry(1.75, 0.52, 0.95), dodgerMat, 0, 2.52, 2.25, { rx: 0.25 });
+  addMesh(group, new THREE.BoxGeometry(1.55, 0.28, 0.06), glassMat, 0, 2.56, 1.76, { rx: 0.25, cast: false });
   [-1.25, 1.25].forEach((bx) => {
     addMesh(group, new THREE.BoxGeometry(0.55, 0.32, 3.2), whiteMat, bx, 1.9, 4.6);
+    // Chrome self-tailing sheet winches
+    [3.55, 5.15].forEach((wz) => {
+      addMesh(group, new THREE.CylinderGeometry(0.11, 0.13, 0.22, 12), steelMat, bx * 1.1, 2.16, wz, { cast: false });
+      addMesh(group, new THREE.CylinderGeometry(0.13, 0.13, 0.04, 12), carbonMat, bx * 1.1, 2.28, wz, { cast: false });
+    });
   });
   addMesh(group, new THREE.BoxGeometry(0.75, 0.38, 1.8), teakMat, 0, 1.92, 4.5);
+  // Subtle solar strip on forward coachroof
+  addMesh(group, new THREE.BoxGeometry(1.25, 0.05, 1.45), new THREE.MeshStandardMaterial({ map: getSolarPanelTexture(), roughness: 0.18, metalness: 0.65 }), 0, 2.48, -1.0, { cast: false });
+  // Radar radome mounted on mast front bracket
+  addMesh(group, new THREE.CylinderGeometry(0.32, 0.34, 0.18, 16), whiteMat, 0, 7.6, -1.96);
+  addLifeRing(group, -1.78, 1.92, 7.85, Math.PI / 2);
   [-0.95, 0.95].forEach((hx) => {
     addMesh(group, new THREE.BoxGeometry(0.32, 0.88, 0.32), whiteMat, hx, 2.15, 6.75);
     addMesh(group, new THREE.TorusGeometry(0.46, 0.036, 8, 22), carbonMat, hx, 2.45, 7.05);
@@ -1780,16 +2247,17 @@ export function buildSailboatModel(group, isDark) {
 
   const jibGeo = createCurvedSailGeometry(
     new THREE.Vector3(0, 2.38, -8.8),
-    new THREE.Vector3(1.18, 3.35, -0.45),
-    new THREE.Vector3(0, mastTopY - 1.15, mastZ - 0.12),
-    0.62,
+    new THREE.Vector3(1.18, 3.35, -2.55),
+    new THREE.Vector3(0, mastTopY - 1.15, mastZ - 0.14),
+    0.58,
     7,
     16
   );
   addMesh(group, jibGeo, sailMat, 0, 0, 0, { cast: true, receive: true });
 
-  // Masthead anemometer / anchor light & navigation lights
+  // Masthead anemometer, VHF whip antenna & navigation lights
   addMesh(group, new THREE.CylinderGeometry(0.022, 0.028, 0.75, 8), steelMat, 0, mastTopY + 0.35, mastZ, { cast: false });
+  addWhipAntenna(group, 0.18, mastTopY, mastZ, 1.1, steelMat);
   addNavLights(group, [-0.55, 2.22, -8.4], [0.55, 2.22, -8.4], [0, mastTopY + 0.72, mastZ], [0, 2.25, 8.2]);
 }
 
@@ -1808,7 +2276,7 @@ export function buildCatamaranModel(group, isDark) {
   const steelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.9 });
   const wireMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.82 });
   const netMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9, wireframe: true });
-  const solarMat = new THREE.MeshStandardMaterial({ color: 0x0c2d5e, roughness: 0.18, metalness: 0.72 });
+  const solarMat = new THREE.MeshStandardMaterial({ map: getSolarPanelTexture(), roughness: 0.18, metalness: 0.72 });
   const cushionMat = new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.68 });
   const sailMat = new THREE.MeshStandardMaterial({
     map: getSailTexture(isDark),
@@ -1935,9 +2403,9 @@ export function buildCatamaranModel(group, isDark) {
 
   const catJibGeo = createCurvedSailGeometry(
     new THREE.Vector3(0, 2.46, -8.3),
-    new THREE.Vector3(1.55, 3.85, -1.1),
-    new THREE.Vector3(0, mastTopY - 1.25, mastZ - 0.12),
-    0.66,
+    new THREE.Vector3(1.45, 3.85, -2.75),
+    new THREE.Vector3(0, mastTopY - 1.25, mastZ - 0.16),
+    0.62,
     7,
     16
   );
@@ -1945,6 +2413,13 @@ export function buildCatamaranModel(group, isDark) {
 
   addSatcomDome(group, -1.65, 4.12, -1.15, 0.22);
   addRotatingRadar(group, 1.55, 4.12, -1.15, 0.95, whiteMat, 3.0);
+  // Stern stainless dinghy davits suspending a detailed inflatable RIB tender between twin hulls
+  [-1.35, 1.35].forEach((dx) => {
+    addMesh(group, new THREE.CylinderGeometry(0.045, 0.055, 1.15, 8), steelMat, dx, 2.55, 7.45, { rx: 0.45, cast: false });
+  });
+  addDetailedRibTender(group, 0, 2.02, 7.75, Math.PI / 2, 1.25);
+  addLiferaftCanister(group, -2.05, 4.08, 4.2, 0);
+  addLifeRing(group, 2.38, 3.06, 6.2, Math.PI / 2);
   addNavLights(group, [-3.05, 2.42, -9.2], [3.05, 2.42, -9.2], [0, mastTopY + 0.45, mastZ], [0, 4.2, 6.4]);
 }
 
@@ -2026,21 +2501,41 @@ export function buildPassengerModel(group, isDark) {
   [-2.35, 2.35].forEach((wx) => {
     addMesh(group, new THREE.BoxGeometry(0.14, 1.25, 0.14), steelMat, wx, 6.55, -7.2, { rz: wx < 0 ? 0.45 : -0.45 });
   });
+  addBridgeWingDetail(group, -2.82, 7.3, -7.2, whiteMat, darkMat, steelMat);
+  addBridgeWingDetail(group, 2.82, 7.3, -7.2, whiteMat, darkMat, steelMat);
   addMesh(group, new THREE.BoxGeometry(4.2, 0.72, 1.9), whiteMat, 0, 7.55, -7.15);
   addMesh(group, new THREE.BoxGeometry(4.05, 0.42, 0.08), glassMat, 0, 7.58, -8.12, { rx: 0.16, cast: false });
   addMesh(group, new THREE.BoxGeometry(5.6, 0.36, 0.08), glassMat, 0, 7.26, -7.96, { cast: false });
 
-  // Lido resort top deck: teak promenade, glowing twin pools, glass solarium dome
+  // Lido resort top deck: teak promenade, glowing twin pools, loungers, umbrellas, screen & solarium dome
   addMesh(group, new THREE.BoxGeometry(4.3, 0.1, 17.8), teakMat, 0, 6.5, 2.0, { cast: false });
   // Glass solarium dome forward
   const domeGeo = new THREE.SphereGeometry(1.65, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
   domeGeo.scale(1.05, 0.62, 1.6);
   addMesh(group, domeGeo, solariumMat, 0, 6.52, -3.15, { cast: false });
-  // Glowing turquoise pools + white coamings
+  // Glowing turquoise pools + white coamings + deckside loungers & colorful umbrellas
+  const loungerMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.55 });
+  const umbrellaMat = new THREE.MeshStandardMaterial({ color: 0xff4d15, roughness: 0.48 });
   [0.9, 3.6].forEach((pz) => {
     addMesh(group, new THREE.BoxGeometry(2.1, 0.14, 1.95), whiteMat, 0, 6.58, pz, { cast: false });
     addMesh(group, new THREE.BoxGeometry(1.8, 0.12, 1.65), poolMat, 0, 6.62, pz, { cast: false });
+    [-1.55, 1.55].forEach((lx) => {
+      addMesh(group, new THREE.BoxGeometry(0.42, 0.12, 0.85), loungerMat, lx, 6.6, pz - 0.45, { cast: false });
+      addMesh(group, new THREE.BoxGeometry(0.42, 0.12, 0.85), loungerMat, lx, 6.6, pz + 0.45, { cast: false });
+    });
   });
+  [-1.5, 1.5].forEach((ux) => {
+    addMesh(group, new THREE.CylinderGeometry(0.025, 0.025, 0.9, 6), steelMat, ux, 6.95, 2.25, { cast: false });
+    addMesh(group, new THREE.ConeGeometry(0.58, 0.24, 8), umbrellaMat, ux, 7.42, 2.25, { cast: false });
+  });
+  // Giant outdoor Lido LED movie screen facing aft over the pool deck
+  addMesh(group, new THREE.BoxGeometry(2.45, 1.25, 0.14), darkMat, 0, 7.42, -0.55);
+  addMesh(group, new THREE.BoxGeometry(2.22, 1.02, 0.04), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }), 0, 7.42, -0.46, { cast: false });
+  // Aft tiered wake-view terrace deck stairs + liferafts
+  addExteriorStaircase(group, -2.22, 2.64, 9.6, 6.46, 10.6, darkMat, steelMat);
+  addExteriorStaircase(group, 2.22, 2.64, 9.6, 6.46, 10.6, darkMat, steelMat);
+  addLiferaftCanister(group, -1.9, 6.56, 8.2, 0);
+  addLiferaftCanister(group, 1.9, 6.56, 8.2, 0);
 
   // Elevated radar mast deck + dual rotating scanners + satcom domes
   addMesh(group, new THREE.BoxGeometry(2.9, 0.65, 2.5), whiteMat, 0, 8.22, -6.4);
@@ -2207,15 +2702,26 @@ export function buildMilitaryModel(group, isDark) {
     addMesh(group, new THREE.BoxGeometry(0.55, 0.45, 1.45), gunMat, mx, 3.98, 3.35, { rx: 0.42, ry: i === 0 ? -0.35 : 0.35 });
   });
 
-  // Aft helicopter hangar with twin recessed dark bay doors + aft CIWS dome
+  // Aft helicopter hangar with twin recessed dark bay doors, CIWS Phalanx dome & liferafts
   addMesh(group, new THREE.BoxGeometry(3.25, 1.85, 2.9), superMat, 0, 3.1, 5.45);
   [-0.78, 0.78].forEach((hx) => {
     addMesh(group, new THREE.BoxGeometry(1.15, 1.35, 0.08), darkExhaustMat, hx, 2.86, 6.92, { cast: false });
   });
-  addSatcomDome(group, 0, 4.06, 5.6, 0.3);
+  addCiwsMount(group, 0, 4.04, 5.65);
+  addCiwsMount(group, 0, 5.82, -3.65);
+  // Stealth RHIB sea-boats tucked midships + bridge wing EO sensors/life rings
+  addDetailedRibTender(group, -1.84, 2.22, 0.6, 0, 0.72);
+  addDetailedRibTender(group, 1.84, 2.22, 0.6, 0, 0.72);
+  addLiferaftCanister(group, -1.72, 2.24, 4.45, 0);
+  addLiferaftCanister(group, 1.72, 2.24, 4.45, 0);
+  addLifeRing(group, -1.52, 5.05, -2.2, Math.PI / 2);
+  addLifeRing(group, 1.52, 5.05, -2.2, Math.PI / 2);
+  addWhipAntenna(group, -1.2, 5.8, -1.2, 2.6, steelMat);
+  addWhipAntenna(group, 1.2, 5.8, -1.2, 2.4, steelMat);
 
-  // Wide marked helicopter landing deck at stern
+  // Wide marked helicopter landing deck at stern + parked SH-60 Seahawk maritime helicopter!
   addMesh(group, new THREE.BoxGeometry(3.65, 0.12, 4.75), helipadMat, 0, 2.15, 9.45, { cast: false });
+  addNavalHelicopter(group, 0, 2.21, 9.45, 0.08);
   addRailings(group, [
     [-1.88, 2.2, 6.8], [-1.88, 2.2, -6.5], [-1.32, 2.66, -11.0],
     [0, 2.94, -13.3], [1.32, 2.66, -11.0], [1.88, 2.2, -6.5], [1.88, 2.2, 6.8]
@@ -2237,8 +2743,10 @@ export function disposeObjectRecursive(obj) {
     if (child.material) {
       const mats = Array.isArray(child.material) ? child.material : [child.material];
       mats.forEach((m) => {
-        // Keep shared procedural textures cached across ship switches
-        m.dispose();
+        // Keep shared procedural textures & shared detail materials cached across ship switches
+        if (!m.userData?.shared) {
+          m.dispose();
+        }
       });
     }
   }

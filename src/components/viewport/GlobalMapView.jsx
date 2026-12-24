@@ -599,7 +599,7 @@ export default function GlobalMapView({
 
     // Disable CSS zoom animation so WebGL Seamap tiles and the ship canvas stay pixel-locked
     const map = L.map(mapContainerRef.current, {
-      center: [38.0, -78.0],
+      center: [38.5, -96.0],
       zoom: 4,
       minZoom: 2,
       maxZoom: 18,
@@ -615,6 +615,11 @@ export default function GlobalMapView({
       boxZoom: true,
       keyboard: true
     });
+
+    // Frame the full contiguous United States cleanly across desktop and mobile viewports
+    if (!selectedVesselRef.current) {
+      map.fitBounds([[23.5, -125.5], [49.8, -66.0]], { animate: false, padding: [14, 14] });
+    }
 
     mapInstanceRef.current = map;
 
