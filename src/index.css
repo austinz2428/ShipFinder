@@ -3,12 +3,39 @@
 @tailwind utilities;
 
 @layer base {
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea {
+    font-family: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  }
+
   body {
     background-color: #e9eaec;
     color: #111317;
-    font-family: 'JetBrains Mono', monospace;
     user-select: none;
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+}
+
+/* Hide horizontal scrollbars on swipeable mobile chip bars */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Keep Leaflet zoom controls clear of the bottom selected-ship card on phones */
+@media (max-width: 639px) {
+  .leaflet-bottom.leaflet-right {
+    bottom: 122px;
+    right: 4px;
   }
 }
 
@@ -61,4 +88,216 @@
 
 .animate-ping-slow {
   animation: ping-slow 3s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+/* Dark mode theme overrides for crisp maritime night UI */
+html.dark,
+html.dark body {
+  background-color: #0d1117;
+  color: #e6edf3;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/90,
+html.dark .bg-white\/85,
+html.dark .bg-white\/70,
+html.dark .bg-white\/60 {
+  background-color: #161b24 !important;
+  color: #e6edf3;
+}
+
+html.dark .bg-\[\#f8f9fa\],
+html.dark .bg-\[\#f4f5f7\],
+html.dark .bg-\[\#f4f5f7\]\/98,
+html.dark .bg-\[\#f4f5f7\]\/95,
+html.dark .bg-\[\#e9eaec\] {
+  background-color: #11161f !important;
+  color: #e6edf3;
+}
+
+html.dark .bg-\[\#dbdee3\],
+html.dark .bg-\[\#e2e5ea\],
+html.dark .bg-gray-50,
+html.dark .bg-gray-50\/80,
+html.dark .bg-gray-100,
+html.dark .bg-gray-200 {
+  background-color: #1f2633 !important;
+  color: #e6edf3;
+}
+
+html.dark .hover\:bg-gray-100:hover,
+html.dark .hover\:bg-gray-200:hover,
+html.dark .hover\:bg-gray-300:hover,
+html.dark .hover\:bg-black\/5:hover {
+  background-color: #283142 !important;
+}
+
+html.dark .border-tactical-border,
+html.dark .border-tactical-borderDark\/40,
+html.dark .border-tactical-borderDark\/50,
+html.dark .border-gray-100,
+html.dark .border-gray-200,
+html.dark .border-gray-300,
+html.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-gray-200 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-gray-200\/60 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #2a3342 !important;
+}
+
+html.dark .text-tactical-text,
+html.dark .text-gray-900,
+html.dark .text-gray-800 {
+  color: #e6edf3 !important;
+}
+
+html.dark .text-tactical-muted,
+html.dark .text-gray-600,
+html.dark .text-gray-700 {
+  color: #9aa6b8 !important;
+}
+
+html.dark .text-tactical-dim,
+html.dark .text-gray-500,
+html.dark .text-gray-400 {
+  color: #7c8798 !important;
+}
+
+html.dark .bg-tactical-orangeSoft {
+  background-color: rgba(255, 77, 21, 0.16) !important;
+}
+
+html.dark .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+html.dark .text-emerald-800,
+html.dark .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+html.dark .border-emerald-300 {
+  border-color: rgba(16, 185, 129, 0.4) !important;
+}
+
+html.dark .bg-amber-100,
+html.dark .bg-amber-100\/90,
+html.dark .bg-amber-500\/10,
+html.dark .bg-amber-200\/70 {
+  background-color: rgba(245, 158, 11, 0.18) !important;
+}
+
+html.dark .bg-orange-100 {
+  background-color: rgba(249, 115, 22, 0.18) !important;
+}
+
+html.dark .text-orange-800 {
+  color: #fdba74 !important;
+}
+
+html.dark .bg-cyan-100 {
+  background-color: rgba(6, 182, 212, 0.18) !important;
+}
+
+html.dark .text-cyan-800 {
+  color: #67e8f9 !important;
+}
+
+html.dark .bg-blue-100 {
+  background-color: rgba(59, 130, 246, 0.18) !important;
+}
+
+html.dark .text-blue-800,
+html.dark .text-blue-700 {
+  color: #93c5fd !important;
+}
+
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.18) !important;
+}
+
+html.dark .bg-pink-100,
+html.dark .bg-fuchsia-100 {
+  background-color: rgba(217, 70, 239, 0.18) !important;
+}
+
+html.dark .text-fuchsia-800 {
+  color: #f0abfc !important;
+}
+
+html.dark .bg-indigo-100 {
+  background-color: rgba(99, 102, 241, 0.2) !important;
+}
+
+html.dark .text-indigo-800 {
+  color: #c7d2fe !important;
+}
+
+html.dark .bg-teal-100 {
+  background-color: rgba(20, 184, 166, 0.18) !important;
+}
+
+html.dark .text-teal-800 {
+  color: #5eead4 !important;
+}
+
+html.dark .bg-sky-100 {
+  background-color: rgba(14, 165, 233, 0.18) !important;
+}
+
+html.dark .bg-slate-200 {
+  background-color: rgba(148, 163, 184, 0.22) !important;
+}
+
+html.dark .text-amber-900,
+html.dark .text-amber-800,
+html.dark .text-amber-700 {
+  color: #fcd34d !important;
+}
+
+html.dark .border-amber-300,
+html.dark .border-amber-500\/30 {
+  border-color: rgba(245, 158, 11, 0.4) !important;
+}
+
+html.dark .bg-sky-50\/50 {
+  background-color: rgba(14, 116, 144, 0.16) !important;
+}
+
+html.dark .border-sky-100 {
+  border-color: rgba(56, 189, 248, 0.28) !important;
+}
+
+html.dark .text-sky-700 {
+  color: #7dd3fc !important;
+}
+
+/* Seamap now uses native ECDIS dark styling via MapLibre style JSON (no CSS filter needed!) */
+html.dark [data-map-style="nautical"] .leaflet-tile-pane,
+html.dark [data-map-style="ocean"] .leaflet-tile-pane,
+html.dark [data-map-style="topo"] .leaflet-tile-pane,
+html.dark [data-mini-gps-mode="osm"] .leaflet-tile-pane {
+  filter: brightness(0.76) invert(1) contrast(0.92) hue-rotate(180deg);
+}
+
+html.dark .leaflet-control-zoom a {
+  background-color: #161b24 !important;
+  color: #e6edf3 !important;
+  border-color: #2a3342 !important;
+}
+
+html.dark .leaflet-control-zoom a:hover {
+  background-color: #283142 !important;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #11161f;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #ff4d15;
 }

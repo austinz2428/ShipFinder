@@ -43,7 +43,7 @@ export default function CloudRelayModal({
     ? {
         boxClass: 'bg-green-950/40 border-green-500/40 text-green-300',
         badgeClass: 'bg-green-500/20 text-green-300',
-        badgeText: 'LIVE',
+        badgeText: 'Live',
         title: 'Live Ship Updates Active',
         description: 'Ship locations and movement trails are updating automatically as signals arrive.',
         Icon: Wifi,
@@ -53,7 +53,7 @@ export default function CloudRelayModal({
     ? {
         boxClass: 'bg-amber-950/40 border-amber-500/40 text-amber-300',
         badgeClass: 'bg-amber-500/20 text-amber-300 animate-pulse',
-        badgeText: 'WAKING UP',
+        badgeText: 'Waking up',
         title: 'Connecting to Live Feed...',
         description: 'First connection can take 30–50 seconds while the server wakes up. Recent ship positions are shown in the meantime.',
         Icon: Wifi,
@@ -62,7 +62,7 @@ export default function CloudRelayModal({
     : {
         boxClass: 'bg-gray-800/40 border-gray-600/40 text-gray-300',
         badgeClass: 'bg-gray-700/60 text-gray-300',
-        badgeText: 'SAVED',
+        badgeText: 'Saved',
         title: 'Showing Saved Positions',
         description: 'Displaying the most recent saved fleet positions (updated every 15 minutes). Click Reconnect below to resume live tracking.',
         Icon: WifiOff,
@@ -89,7 +89,7 @@ export default function CloudRelayModal({
         <div className="bg-[#14171f] px-4 py-3 border-b border-tactical-borderDark/60 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Radio className="w-4 h-4 text-tactical-orange" />
-            <span className="font-bold tracking-wider text-sm text-white">CONNECTION STATUS</span>
+            <span className="font-bold tracking-wide text-sm text-white">Connection Status</span>
           </div>
           <button
             onClick={onClose}
@@ -123,7 +123,7 @@ export default function CloudRelayModal({
             <div className="bg-[#12151c] border border-gray-800 rounded p-2.5">
               <div className="flex items-center gap-1 text-[10px] text-gray-400 mb-1">
                 <Ship className="w-3 h-3 text-tactical-orange" />
-                <span>SHIPS SHOWN</span>
+                <span>Ships shown</span>
               </div>
               <div className="text-sm font-bold text-white">
                 {vesselCount.toLocaleString()}
@@ -133,7 +133,7 @@ export default function CloudRelayModal({
             <div className="bg-[#12151c] border border-gray-800 rounded p-2.5">
               <div className="flex items-center gap-1 text-[10px] text-gray-400 mb-1">
                 <Anchor className="w-3 h-3 text-sky-400" />
-                <span>GREAT LAKES</span>
+                <span>Great Lakes</span>
               </div>
               <div className="text-sm font-bold text-white">
                 {greatLakesCount.toLocaleString()}
@@ -143,7 +143,7 @@ export default function CloudRelayModal({
             <div className="bg-[#12151c] border border-gray-800 rounded p-2.5">
               <div className="flex items-center gap-1 text-[10px] text-gray-400 mb-1">
                 <Clock className="w-3 h-3 text-emerald-400" />
-                <span>{isLive ? 'RESPONSE' : 'UPDATED'}</span>
+                <span>{isLive ? 'Response' : 'Updated'}</span>
               </div>
               <div className="text-sm font-bold text-white">
                 {isLive ? `${latency} ms` : formatSyncAge(lastSyncTime)}
@@ -153,7 +153,18 @@ export default function CloudRelayModal({
         </div>
 
         {/* Footer */}
-        <div className="bg-[#14171f] px-4 py-3 border-t border-tactical-borderDark/60 flex items-center justify-end gap-2">
+        <div className="bg-[#14171f] px-4 py-3 border-t border-tactical-borderDark/60 flex items-center justify-between gap-2 flex-wrap">
+          <div className="text-[10px] text-gray-400">
+            Data:{' '}
+            <a href="https://openwaters.io/ais/" target="_blank" rel="noreferrer" className="underline hover:text-gray-200">
+              Open Waters AIS
+            </a>
+            {' · '}
+            <a href="https://www.aishub.net" target="_blank" rel="noreferrer" className="underline hover:text-gray-200">
+              AISHub
+            </a>
+          </div>
+          <div className="flex items-center gap-2">
           <button
             onClick={onClose}
             className="px-3 py-1.5 rounded text-[11px] text-gray-300 hover:text-white bg-gray-800 hover:bg-gray-700 transition-colors cursor-pointer"
@@ -167,6 +178,7 @@ export default function CloudRelayModal({
             <RefreshCw className={`w-3.5 h-3.5 ${isConnecting ? 'animate-spin' : ''}`} />
             <span>{isLive ? 'Refresh Feed' : isConnecting ? 'Retry Connection' : 'Reconnect Live Feed'}</span>
           </button>
+          </div>
         </div>
       </div>
     </div>

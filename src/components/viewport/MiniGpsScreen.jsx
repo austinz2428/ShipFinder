@@ -5,13 +5,14 @@ import { Navigation, Maximize2, Minimize2, MapPin, Compass, Layers } from 'lucid
 
 export default function MiniGpsScreen({
   vessel,
+  trackSegments = null,
   onExpandToFullMap
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const markerRef = useRef(null);
   const trackLineRef = useRef(null);
-  const [isMinimized, setIsMinimized] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 640 : false));
   const [tileMode, setTileMode] = useState('osm'); // 'osm' | 'satellite'
 
   const lat = vessel?.lat ?? 44.62;
@@ -63,13 +64,16 @@ export default function MiniGpsScreen({
     const marker = L.marker([lat, lon], { icon: createMarkerIcon(heading) }).addTo(map);
     markerRef.current = marker;
 
-    // Track breadcrumbs
-    if (vessel?.track && vessel.track.length > 1) {
-      const line = L.polyline(vessel.track, {
+    // Track breadcrumbs (supports multi-segment 24h voyage tracks with signal-gap breaks)
+    const initialLatLngs = Array.isArray(trackSegments) && trackSegments.length > 0
+      ? trackSegments
+      : (vessel?.track && vessel.track.length > 1 ? vessel.track : null);
+    if (initialLatLngs) {
+      const line = L.polyline(initialLatLngs, {
         color: '#ff4d15',
         weight: 2.5,
-        opacity: 0.8,
-        dashArray: '3, 4'
+        opacity: 0.85,
+        dashArray: '4, 4'
       }).addTo(map);
       trackLineRef.current = line;
     }
@@ -133,19 +137,25 @@ export default function MiniGpsScreen({
     mapInstanceRef.current.panTo([lat, lon], { animate: true, duration: 0.6 });
 
     // Update track
-    if (vessel?.track && vessel.track.length > 1) {
+    const nextLatLngs = Array.isArray(trackSegments) && trackSegments.length > 0
+      ? trackSegments
+      : (vessel?.track && vessel.track.length > 1 ? vessel.track : null);
+    if (nextLatLngs) {
       if (trackLineRef.current) {
-        trackLineRef.current.setLatLngs(vessel.track);
+        trackLineRef.current.setLatLngs(nextLatLngs);
       } else {
-        trackLineRef.current = L.polyline(vessel.track, {
+        trackLineRef.current = L.polyline(nextLatLngs, {
           color: '#ff4d15',
           weight: 2.5,
-          opacity: 0.8,
-          dashArray: '3, 4'
+          opacity: 0.85,
+          dashArray: '4, 4'
         }).addTo(mapInstanceRef.current);
       }
+    } else if (trackLineRef.current) {
+      mapInstanceRef.current.removeLayer(trackLineRef.current);
+      trackLineRef.current = null;
     }
-  }, [lat, lon, heading, vessel?.track]);
+  }, [lat, lon, heading, vessel?.track, trackSegments]);
 
   const handleRecenter = () => {
     if (mapInstanceRef.current) {
@@ -157,11 +167,11 @@ export default function MiniGpsScreen({
     return (
       <button
         onClick={() => setIsMinimized(false)}
-        className="absolute top-16 right-6 z-30 bg-white/95 backdrop-blur-md border border-tactical-border px-3 py-1.5 rounded shadow-lg flex items-center gap-2 font-mono text-xs text-tactical-text hover:bg-tactical-orange hover:text-white transition-all"
+        className="absolute top-14 right-2.5 sm:top-16 sm:right-6 z-30 bg-white/95 backdrop-blur-md border border-tactical-border px-3 py-1.5 rounded shadow-lg flex items-center gap-2 font-mono text-xs text-tactical-text hover:bg-tactical-orange hover:text-white transition-all touch-manipulation"
         title="Open Live GPS Screen"
       >
         <MapPin className="w-3.5 h-3.5 text-tactical-orange" />
-        <span className="font-bold">LIVE GPS MAP</span>
+        <span className="font-bold">Live GPS Map</span>
       </button>
     );
   }
@@ -172,8 +182,8 @@ export default function MiniGpsScreen({
       <div className="p-2 border-b border-tactical-border flex items-center justify-between bg-gray-50/80">
         <div className="flex items-center gap-1.5 overflow-hidden">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
-          <span className="font-bold text-[10px] text-tactical-text uppercase truncate">
-            LIVE GPS // {name}
+          <span className="font-bold text-[10px] text-tactical-text truncate">
+            Live GPS · {name}
           </span>
         </div>
 
@@ -218,7 +228,7 @@ export default function MiniGpsScreen({
       </div>
 
       {/* Map Viewport */}
-      <div className="relative w-full h-32 sm:h-52 bg-[#bdd7ee]">
+      <div data-mini-gps-mode={tileMode} className="relative w-full h-32 sm:h-52 bg-[#bdd7ee] dark:bg-[#0d1117]">
         <div ref={mapContainerRef} className="w-full h-full z-0" />
 
         {/* Reticle Guideline in center */}
@@ -228,15 +238,15 @@ export default function MiniGpsScreen({
       {/* Telemetry Footer */}
       <div className="p-2 border-t border-tactical-border bg-white flex flex-col gap-1">
         <div className="flex justify-between items-center text-[10px]">
-          <span className="text-tactical-dim font-bold">REAL GPS COORDS:</span>
+          <span className="text-tactical-dim font-bold">GPS coordinates:</span>
           <span className="font-bold text-tactical-text">
             {lat.toFixed(4)}° N, {Math.abs(lon).toFixed(4)}° {lon >= 0 ? 'E' : 'W'}
           </span>
         </div>
         <div className="flex justify-between items-center text-[9px] text-tactical-muted">
-          <span>SPEED: <strong className="text-tactical-text">{sog} KN</strong></span>
-          <span>HEADING: <strong className="text-tactical-text">{Math.round(heading)}°T</strong></span>
-          <span className="text-emerald-600 font-bold">● ACTIVE FIX</span>
+          <span>Speed: <strong className="text-tactical-text">{sog} kn</strong></span>
+          <span>Heading: <strong className="text-tactical-text">{Math.round(heading)}°T</strong></span>
+          <span className="text-emerald-600 font-bold">● Active fix</span>
         </div>
       </div>
     </div>

@@ -377,23 +377,6 @@ export default function GlobalGlobeView({
         </div>
       </div>
 
-      {/* Chokepoint Quick Navigation Pills */}
-      <div className="absolute top-4 right-6 flex items-center gap-1.5 bg-[#141a24]/90 backdrop-blur-md p-1.5 rounded border border-[#2d3748]">
-        <span className="text-[10px] text-gray-400 px-2 uppercase font-medium">QUICK SECTOR:</span>
-        {CHOKEPOINTS.map(cp => (
-          <button
-            key={cp.id}
-            onClick={() => {
-              const matched = vessels.find(v => v.strait?.toLowerCase().includes(cp.name.toLowerCase()) || v.name.includes("ORION"));
-              if (matched && onSelectVessel) onSelectVessel(matched);
-            }}
-            className="text-[11px] px-2.5 py-1 bg-[#1e2736] hover:bg-[#ff4d15] hover:text-white text-gray-200 rounded transition-colors"
-          >
-            {cp.name.split(' ')[0]}
-          </button>
-        ))}
-      </div>
-
       {/* Hover Tooltip */}
       {hoveredVessel && (
         <div

@@ -32,12 +32,12 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
-      - name: Ingest live positions from AISStream (with Cloud Relay fallback)
+      - name: Ingest live positions from Open Waters AIS (with Cloud Relay fallback)
         timeout-minutes: 6
         env:
-          AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
-          AIS_LISTEN_SECONDS: "120"
-          AIS_CONNECT_TIMEOUT: "45"
+          OPENWATERS_API_KEY: ${{ secrets.OPENWATERS_API_KEY }}
+          AIS_LISTEN_SECONDS: "25"
+          AIS_CONNECT_TIMEOUT: "30"
           AIS_MAX_AGE_HOURS: "36"
           AIS_GL_MAX_AGE_HOURS: "24"
           SHIPFINDER_RELAY_URL: "https://shipfinder-relay.onrender.com"
