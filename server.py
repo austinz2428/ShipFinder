@@ -161,7 +161,7 @@ def init_global_fleet():
 vessels_db = init_global_fleet()
 
 
-def _evict_if_full(target_size=25000):
+def _evict_if_full(target_size=50000):
     """Keep vessels_db bounded for 512MB cloud free tier in one fast pass, favoring recent Great Lakes vessels."""
     overflow = len(vessels_db) - target_size
     if overflow <= 0:

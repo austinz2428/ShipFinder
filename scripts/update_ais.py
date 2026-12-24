@@ -103,7 +103,7 @@ async def fetch_openwaters_ais(fleet):
     timeout = aiohttp.ClientTimeout(total=25, connect=12)
     async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
         updated_mmsi |= await _fetch_openwaters_rest(session, fleet, OPENWATERS_GL_BOXES, "GL-REST", delay_s=2.0)
-        updated_mmsi |= await _fetch_openwaters_rest(session, fleet, OPENWATERS_GLOBAL_BOXES, "Global-REST", delay_s=2.6)
+        updated_mmsi |= await _fetch_openwaters_rest(session, fleet, OPENWATERS_GLOBAL_BOXES, "Global-REST", delay_s=2.2)
 
         listen_secs = min(40, max(0, LISTEN_DURATION_SECONDS))
         if listen_secs > 0:
@@ -256,8 +256,8 @@ def save_fleet(fleet):
         logger=logger,
     )
 
-    if len(fleet) > 25000:
-        sorted_items = sorted(fleet.values(), key=lambda x: normalize_ts(x.get("last_updated")), reverse=True)[:25000]
+    if len(fleet) > 50000:
+        sorted_items = sorted(fleet.values(), key=lambda x: normalize_ts(x.get("last_updated")), reverse=True)[:50000]
         fleet = {v["mmsi"]: v for v in sorted_items}
 
     vessels_list = []
