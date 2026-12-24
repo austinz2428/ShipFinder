@@ -70,20 +70,26 @@ async def _fetch_openwaters_rest(session, fleet, boxes, label, delay_s=2.2):
     for s, w, n, e in boxes:
         url = f"{OPENWATERS_REST_URL}?bbox={s},{w},{n},{e}"
         try:
-            async with session.get(url) as resp:
-                if resp.status == 429:
-                    retry_after = float(resp.headers.get("Retry-After", "15") or 15)
-                    logger.warning("[%s] Open Waters HTTP 429 on bbox=%s,%s,%s,%s; waiting %.0fs.", label, s, w, n, e, min(retry_after, 30))
-                    await asyncio.sleep(min(retry_after, 30))
-                    continue
-                if resp.status != 200:
-                    logger.warning("[%s] Open Waters HTTP %d on bbox=%s,%s,%s,%s", label, resp.status, s, w, n, e)
-                    continue
-                payload = await resp.json()
-                for feat in payload.get("features") or ():
-                    mmsi = process_openwaters_feature(feat, fleet)
-                    if mmsi is not None:
-                        updated_mmsi.add(mmsi)
+            for attempt in range(2):
+                async with session.get(url) as resp:
+                    if resp.status == 429:
+                        retry_after = float(resp.headers.get("Retry-After", "10") or 10)
+                        wait_s = min(max(retry_after, 3.0), 25.0)
+                        if attempt == 0:
+                            logger.warning("[%s] Open Waters HTTP 429 on bbox=%s,%s,%s,%s; waiting %.0fs and retrying once.", label, s, w, n, e, wait_s)
+                            await asyncio.sleep(wait_s)
+                            continue
+                        logger.warning("[%s] Open Waters HTTP 429 again on bbox=%s,%s,%s,%s; skipping.", label, s, w, n, e)
+                        break
+                    if resp.status != 200:
+                        logger.warning("[%s] Open Waters HTTP %d on bbox=%s,%s,%s,%s", label, resp.status, s, w, n, e)
+                        break
+                    payload = await resp.json()
+                    for feat in payload.get("features") or ():
+                        mmsi = process_openwaters_feature(feat, fleet)
+                        if mmsi is not None:
+                            updated_mmsi.add(mmsi)
+                    break
         except Exception as err:
             logger.warning("[%s] Open Waters REST error on bbox=%s,%s,%s,%s: %s", label, s, w, n, e, err)
         await asyncio.sleep(delay_s)
@@ -256,8 +262,8 @@ def save_fleet(fleet):
         logger=logger,
     )
 
-    if len(fleet) > 50000:
-        sorted_items = sorted(fleet.values(), key=lambda x: normalize_ts(x.get("last_updated")), reverse=True)[:50000]
+    if len(fleet) > 80000:
+        sorted_items = sorted(fleet.values(), key=lambda x: normalize_ts(x.get("last_updated")), reverse=True)[:80000]
         fleet = {v["mmsi"]: v for v in sorted_items}
 
     vessels_list = []
@@ -308,7 +314,7 @@ def save_fleet(fleet):
         "vessels": vessels_list,
     }
     with open(JSON_OUTPUT, "w", encoding="utf-8") as f:
-        json.dump(output_data, f)
+        json.dump(output_data, f, separators=(",", ":"))
     logger.info("Wrote %d vessels to %s (Size: %.2f MB)",
                 len(vessels_list), JSON_OUTPUT, os.path.getsize(JSON_OUTPUT) / (1024 * 1024))
 
