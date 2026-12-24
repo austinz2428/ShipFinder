@@ -29,20 +29,51 @@ OPENWATERS_GL_BOXES = [
     [44.5, -76.0, 47.2, -70.8],  # St. Lawrence Seaway (Kingston -> Montreal -> Quebec City) (14.04)
 ]
 
-# Key global shipping chokepoints for Open Waters REST sync (each box <= 100 sq deg).
+# Key global maritime regions for Open Waters REST sync (each box strictly <= 100 sq deg).
 OPENWATERS_GLOBAL_BOXES = [
-    [49.5, -2.0, 52.0, 3.0],      # Dover Strait / English Channel (12.5)
-    [40.8, 28.5, 41.5, 29.5],     # Bosphorus Strait (0.7)
-    [35.0, -6.5, 37.0, -5.0],     # Strait of Gibraltar (3.0)
-    [27.5, 32.0, 32.0, 33.5],     # Suez Canal (6.75)
-    [1.0, 103.0, 2.0, 104.5],     # Strait of Malacca / Singapore (1.5)
-    [8.0, -80.5, 10.0, -79.0],    # Panama Canal (3.0)
-    [51.5, 2.5, 54.5, 9.0],       # Rotterdam / North Sea (19.5)
-    [54.0, 9.0, 61.0, 22.0],      # Baltic Sea / Skagerrak / Oslo (91.0)
-    [36.0, -77.0, 42.0, -69.5],   # US Mid-Atlantic / NY Harbor (45.0)
-    [27.5, -96.0, 30.2, -88.5],   # US Gulf / Houston / New Orleans (20.25)
-    [32.3, -121.0, 35.0, -116.8], # SoCal / LA-Long Beach (11.34)
-    [46.5, -125.0, 49.5, -122.0], # Puget Sound / Seattle / Vancouver (9.0)
+    # Major chokepoints
+    [49.5, -2.0, 52.0, 3.0],       # Dover Strait / English Channel (12.5)
+    [40.8, 28.5, 41.5, 29.5],      # Bosphorus Strait (0.7)
+    [35.0, -6.5, 37.0, -5.0],      # Strait of Gibraltar (3.0)
+    [27.5, 32.0, 32.0, 33.5],      # Suez Canal (6.75)
+    [1.0, 103.0, 2.0, 104.5],      # Strait of Malacca / Singapore (1.5)
+    [8.0, -80.5, 10.0, -79.0],     # Panama Canal (3.0)
+    # Europe
+    [51.5, 2.5, 54.5, 9.0],        # Rotterdam / North Sea (19.5)
+    [54.0, 9.0, 61.0, 22.0],       # Baltic Sea / Skagerrak / Oslo (91.0)
+    [49.5, -10.5, 55.5, 2.0],      # UK / Ireland / Celtic Sea (75.0)
+    [55.5, -8.5, 61.5, 3.0],       # Scotland / Northern North Sea (69.0)
+    [59.0, 3.0, 67.5, 14.0],       # Norway Coast (93.5)
+    [42.5, -10.0, 49.5, -1.0],     # Bay of Biscay / NW Spain / Brittany (63.0)
+    [36.0, -10.0, 42.5, -5.5],     # Portugal / Atlantic Iberia (29.25)
+    [36.5, -5.5, 44.0, 6.0],       # Western Mediterranean / Spain / France (86.25)
+    [37.0, 6.0, 45.5, 16.5],       # Italy / Tyrrhenian / Adriatic (89.25)
+    [34.5, 16.5, 42.0, 28.5],      # Greece / Aegean / Crete / Ionian (90.0)
+    [31.0, 28.5, 37.5, 36.5],      # Eastern Mediterranean / Cyprus / Turkey (52.0)
+    # North & South America
+    [36.0, -77.0, 42.0, -69.5],    # US Mid-Atlantic / NY Harbor (45.0)
+    [41.5, -72.0, 46.5, -59.0],    # US New England / Nova Scotia / Bay of Fundy (65.0)
+    [24.5, -83.5, 36.0, -75.0],    # US Southeast / Florida / Bahamas (97.75)
+    [27.5, -96.0, 30.2, -88.5],    # US Gulf / Houston / New Orleans (20.25)
+    [17.5, -72.0, 24.5, -59.0],    # Caribbean / Puerto Rico / Antilles (91.0)
+    [32.3, -121.0, 35.0, -116.8],  # SoCal / LA-Long Beach (11.34)
+    [35.0, -125.0, 42.0, -120.5],  # San Francisco / Northern California (31.5)
+    [46.5, -125.0, 49.5, -122.0],  # Puget Sound / Seattle / Vancouver (9.0)
+    [49.5, -132.0, 56.5, -124.0],  # British Columbia / Inside Passage (56.0)
+    [19.0, -160.0, 23.0, -154.0],  # Hawaii (24.0)
+    [-25.5, -49.5, -20.0, -39.5],  # Brazil / Santos / Rio de Janeiro (55.0)
+    [-36.5, -60.0, -32.0, -52.5],  # Buenos Aires / Rio de la Plata (33.75)
+    # Middle East, Africa & Asia-Pacific
+    [23.5, 48.0, 30.5, 59.5],      # Persian Gulf / Dubai / Strait of Hormuz (80.5)
+    [-35.5, 17.5, -29.0, 32.0],    # South Africa / Cape Town / Durban (94.25)
+    [16.5, 69.5, 24.0, 74.5],      # India West / Mumbai / Gujarat (37.5)
+    [20.5, 112.0, 31.5, 120.5],    # South China / Hong Kong / Shanghai Approach (93.5)
+    [21.5, 119.5, 32.0, 128.0],    # Taiwan / East China Sea / Yellow Sea (89.25)
+    [33.5, 124.5, 40.5, 132.5],    # South Korea / Busan / Bohai Approach (56.0)
+    [31.0, 129.5, 38.5, 142.0],    # Japan / Tokyo Bay / Seto Inland Sea (93.75)
+    [-38.5, 144.0, -32.0, 153.5],  # Australia SE / Sydney / Melbourne (61.75)
+    [-32.0, 149.5, -24.5, 156.0],  # Australia East / Brisbane / Gladstone (48.75)
+    [-42.0, 170.5, -34.0, 179.0],  # New Zealand / Auckland / Wellington (68.0)
 ]
 
 NAV_STATUS_MAP = {
