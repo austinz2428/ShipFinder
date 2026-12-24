@@ -174,13 +174,19 @@ export default function TopBar({
         <div className="hidden md:flex items-center gap-1 font-medium tracking-tight text-[11px] text-tactical-text">
           <span className="font-semibold text-tactical-orange">ShipFinder</span>
           <span className="text-tactical-dim">/</span>
-          <span className="text-tactical-muted">{selectedVessel?.lake || selectedVessel?.strait || 'Global Fleet'}</span>
-          <span className="text-tactical-dim">/</span>
-          <span className="font-semibold text-tactical-text">{selectedVessel?.name || 'SAM LAUD'}</span>
-          {selectedVessel?.sog !== undefined && (
-            <span className="ml-1 text-[10px] text-tactical-orange font-bold font-mono">
-              ({selectedVessel.sog} kn)
-            </span>
+          {selectedVessel ? (
+            <>
+              <span className="text-tactical-muted">{selectedVessel.lake || selectedVessel.strait || 'Global Fleet'}</span>
+              <span className="text-tactical-dim">/</span>
+              <span className="font-semibold text-tactical-text">{selectedVessel.name}</span>
+              {selectedVessel.sog !== undefined && (
+                <span className="ml-1 text-[10px] text-tactical-orange font-bold font-mono">
+                  ({selectedVessel.sog} kn)
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="text-tactical-muted">United States</span>
           )}
         </div>
       </div>

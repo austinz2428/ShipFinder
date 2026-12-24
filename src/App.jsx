@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { aisClient } from './services/aisClient';
 import TopBar from './components/hud/TopBar';
 import LiveFleetSidebar from './components/hud/LiveFleetSidebar';
 import TopographicalView from './components/viewport/TopographicalView';
 import GlobalMapView from './components/viewport/GlobalMapView';
-import { getVesselTimestampMs, isGreatLakesVessel, pickBestInitialVessel } from './utils/vesselFilters';
 import { fetchVesselTrack24h } from './utils/vesselTracks';
 
 const SAVED_FLEET_KEY = 'shipfinder_saved_fleet';
@@ -31,8 +30,6 @@ function loadSavedFleet() {
 }
 
 export default function App() {
-  const userSelectedRef = useRef(false);
-  const autoUpgradedToLiveRef = useRef(false);
   const [currentView, setCurrentView] = useState('map'); // 'map' | 'topo'
   const [vessels, setVessels] = useState([]);
   const [alerts, setAlerts] = useState([]);
@@ -144,41 +141,20 @@ export default function App() {
         setLastSyncTime(data.lastSyncTime);
       }
 
-      // Pick live Great Lakes traffic on initial load; upgrade once when live stream wakes up
+      // Keep the map open on the United States with no ship auto-selected.
+      // Only refresh live telemetry when the user has actively selected a vessel.
       setSelectedVessel((prev) => {
-        const now = Date.now();
-        if (prev) {
-          if (!userSelectedRef.current && !autoUpgradedToLiveRef.current) {
-            const prevTs = getVesselTimestampMs(prev) || 0;
-            const prevIsFreshMover = prevTs > 0 && (now - prevTs) <= 300000 && (prev.sog || 0) >= 0.5;
-            if (!prevIsFreshMover) {
-              const liveGLMover = pickBestInitialVessel(
-                data.vessels.filter(
-                  (v) => isGreatLakesVessel(v) && (v.sog || 0) >= 0.5 && (now - (getVesselTimestampMs(v) || 0)) <= 300000
-                ),
-                now
-              );
-              if (liveGLMover) {
-                autoUpgradedToLiveRef.current = true;
-                return { ...liveGLMover, _focusTs: now };
-              }
-            } else {
-              autoUpgradedToLiveRef.current = true;
-            }
-          }
-
-          const updated = data.vessels.find((v) => String(v.mmsi) === String(prev.mmsi));
-          if (!updated) return prev;
-          const preservedTrack = (Array.isArray(updated.track) && updated.track.length >= (prev.track?.length || 0))
-            ? updated.track
-            : prev.track;
-          return {
-            ...updated,
-            ...(preservedTrack ? { track: preservedTrack } : {}),
-            ...(prev._focusTs ? { _focusTs: prev._focusTs } : {})
-          };
-        }
-        return pickBestInitialVessel(data.vessels, now);
+        if (!prev) return null;
+        const updated = data.vessels.find((v) => String(v.mmsi) === String(prev.mmsi));
+        if (!updated) return prev;
+        const preservedTrack = (Array.isArray(updated.track) && updated.track.length >= (prev.track?.length || 0))
+          ? updated.track
+          : prev.track;
+        return {
+          ...updated,
+          ...(preservedTrack ? { track: preservedTrack } : {}),
+          ...(prev._focusTs ? { _focusTs: prev._focusTs } : {})
+        };
       });
     });
 
@@ -212,7 +188,6 @@ export default function App() {
   const detailsOpenInSidebar = !sidebarCollapsed && sidebarMode === 'details' && Boolean(selectedVessel);
 
   const handleSelectVessel = (vessel, openDetails = true) => {
-    userSelectedRef.current = true;
     if (currentView !== 'map') {
       setCurrentView('map');
     }
