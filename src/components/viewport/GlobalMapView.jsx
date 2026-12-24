@@ -26,6 +26,7 @@ import {
   getSeamapStyle,
   getCachedSeamapStyleSync,
   applyChartLayerVisibility,
+  applyChartDepthUnits,
 } from '../../utils/seamapStyle';
 
 const MAP_STYLES = {
@@ -241,6 +242,7 @@ export default function GlobalMapView({
   const [seamarkScreenPos, setSeamarkScreenPos] = useState({ x: 0, y: 0 });
   const selectedSeamarkRef = useRef(null);
   const [depthUnit, setDepthUnit] = useState('ft');
+  const depthUnitRef = useRef(depthUnit);
   const [chartMenuOpen, setChartMenuOpen] = useState(false);
   const [chartMenuTab, setChartMenuTab] = useState('layers'); // 'layers' | 'key'
   const [chartLayers, setChartLayers] = useState(DEFAULT_CHART_LAYER_VISIBILITY);
@@ -258,6 +260,7 @@ export default function GlobalMapView({
   useEffect(() => { liveOnlyRef.current = liveOnly; }, [liveOnly]);
   useEffect(() => { selectedSeamarkRef.current = selectedSeamark; }, [selectedSeamark]);
   useEffect(() => { chartLayersRef.current = chartLayers; }, [chartLayers]);
+  useEffect(() => { depthUnitRef.current = depthUnit; }, [depthUnit]);
 
   // Close Chart Layers popover on outside click
   useEffect(() => {
@@ -609,16 +612,24 @@ export default function GlobalMapView({
     tileLayerRef.current = createBaseLayer(mapStyleKey, initialDark).addTo(map);
     if (mapStyleKey === 'seamap') {
       const layerNow = tileLayerRef.current;
+      const syncSeamapOptions = (gl) => {
+        if (!gl) return;
+        applyChartLayerVisibility(gl, chartLayersRef.current);
+        applyChartDepthUnits(gl, depthUnitRef.current);
+      };
       getSeamapStyle(initialDark)
         .then((styleObj) => {
           if (activeStyleRef.current !== 'seamap' || tileLayerRef.current !== layerNow) return;
           const gl = layerNow?.getMaplibreMap?.();
           if (!gl) return;
           if (initialDark) {
-            gl.once('style.load', () => applyChartLayerVisibility(gl, chartLayersRef.current));
+            gl.once('style.load', () => syncSeamapOptions(gl));
             gl.setStyle(styleObj);
+          } else if (gl.isStyleLoaded?.()) {
+            syncSeamapOptions(gl);
           } else {
-            applyChartLayerVisibility(gl, chartLayersRef.current);
+            gl.once('load', () => syncSeamapOptions(gl));
+            gl.once('style.load', () => syncSeamapOptions(gl));
           }
         })
         .catch(() => {});
@@ -851,11 +862,18 @@ export default function GlobalMapView({
           if (activeStyleRef.current !== 'seamap' || tileLayerRef.current !== nextLayer) return;
           const gl = nextLayer?.getMaplibreMap?.();
           if (!gl) return;
-          if (isDarkNow && !hadCachedDark) {
-            gl.once('style.load', () => applyChartLayerVisibility(gl, chartLayersRef.current));
-            gl.setStyle(styleObj);
-          } else {
+          const syncOpts = () => {
             applyChartLayerVisibility(gl, chartLayersRef.current);
+            applyChartDepthUnits(gl, depthUnitRef.current);
+          };
+          if (isDarkNow && !hadCachedDark) {
+            gl.once('style.load', syncOpts);
+            gl.setStyle(styleObj);
+          } else if (gl.isStyleLoaded?.()) {
+            syncOpts();
+          } else {
+            gl.once('load', syncOpts);
+            gl.once('style.load', syncOpts);
           }
         })
         .catch(() => {});
@@ -874,7 +892,10 @@ export default function GlobalMapView({
         if (activeStyleRef.current !== 'seamap' || tileLayerRef.current !== layer) return;
         const gl = layer?.getMaplibreMap?.();
         if (!gl) return;
-        gl.once('style.load', () => applyChartLayerVisibility(gl, chartLayersRef.current));
+        gl.once('style.load', () => {
+          applyChartLayerVisibility(gl, chartLayersRef.current);
+          applyChartDepthUnits(gl, depthUnitRef.current);
+        });
         gl.setStyle(styleObj);
       })
       .catch(() => {});
@@ -886,6 +907,19 @@ export default function GlobalMapView({
     const gl = tileLayerRef.current?.getMaplibreMap?.();
     if (gl) applyChartLayerVisibility(gl, chartLayers);
   }, [chartLayers]);
+
+  // Apply depth unit conversion (ft / m / fa) directly to Seamap soundings, contours & hazard depths
+  useEffect(() => {
+    if (activeStyleRef.current !== 'seamap') return;
+    const gl = tileLayerRef.current?.getMaplibreMap?.();
+    if (!gl) return;
+    if (gl.isStyleLoaded?.()) {
+      applyChartDepthUnits(gl, depthUnit);
+    } else {
+      gl.once('load', () => applyChartDepthUnits(gl, depthUnitRef.current));
+      gl.once('style.load', () => applyChartDepthUnits(gl, depthUnitRef.current));
+    }
+  }, [depthUnit]);
 
   // Center and zoom to selected vessel smoothly
   useEffect(() => {
