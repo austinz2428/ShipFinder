@@ -1,5 +1,13 @@
 import { INITIAL_VESSELS, INITIAL_ALERTS } from '../data/mockVessels';
-import { isGreatLakesVessel, getVesselTimestampMs } from '../utils/vesselFilters';
+import {
+  isGreatLakesVessel,
+  isMooredVessel,
+  getVesselTimestampMs,
+  UNDERWAY_MAX_AGE_MS,
+  UNDERWAY_SNAPSHOT_MAX_AGE_MS,
+  GL_MOORED_MAX_AGE_MS,
+  GLOBAL_MOORED_MAX_AGE_MS,
+} from '../utils/vesselFilters';
 
 const DEFAULT_RELAY_URL = 'https://shipfinder-relay.onrender.com';
 
@@ -144,29 +152,34 @@ class AISClientService {
   }
 
   _pruneStaleFleet(now = Date.now()) {
-    if (this.vessels.size < 1500) return;
-    const glCutoff = now - 24 * 3600 * 1000;
-    const globalCutoff = now - 36 * 3600 * 1000;
-    let freshGl = 0;
-    let freshGlobal = 0;
+    const underwayMaxMs = this.feedMode === 'LIVE_RELAY' ? UNDERWAY_MAX_AGE_MS : UNDERWAY_SNAPSHOT_MAX_AGE_MS;
+    const glMooredCutoff = now - GL_MOORED_MAX_AGE_MS;
+    const globalMooredCutoff = now - GLOBAL_MOORED_MAX_AGE_MS;
+    const underwayCutoff = now - underwayMaxMs;
 
+    let freshGlMoored = 0;
+    let freshGlobalMoored = 0;
     for (const v of this.vessels.values()) {
+      if (!isMooredVessel(v)) continue;
       const ts = getVesselTimestampMs(v) || 0;
       if (isGreatLakesVessel(v)) {
-        if (ts >= glCutoff) freshGl++;
-      } else if (ts >= globalCutoff) {
-        freshGlobal++;
+        if (ts >= glMooredCutoff) freshGlMoored++;
+      } else if (ts >= globalMooredCutoff) {
+        freshGlobalMoored++;
       }
     }
 
-    if (freshGl >= 20 || freshGlobal >= 1200) {
-      for (const [mmsi, v] of this.vessels.entries()) {
-        const ts = getVesselTimestampMs(v) || 0;
-        if (isGreatLakesVessel(v)) {
-          if (freshGl >= 20 && ts < glCutoff) this.vessels.delete(mmsi);
-        } else if (freshGlobal >= 1200 && ts < globalCutoff) {
-          this.vessels.delete(mmsi);
-        }
+    for (const [mmsi, v] of this.vessels.entries()) {
+      const ts = getVesselTimestampMs(v) || 0;
+      if (!isMooredVessel(v)) {
+        // Strictly remove outdated underway/moving positions on the water
+        if (ts < underwayCutoff) this.vessels.delete(mmsi);
+        continue;
+      }
+      if (isGreatLakesVessel(v)) {
+        if (freshGlMoored >= 15 && ts < glMooredCutoff) this.vessels.delete(mmsi);
+      } else if (freshGlobalMoored >= 500 && ts < globalMooredCutoff) {
+        this.vessels.delete(mmsi);
       }
     }
   }
@@ -174,63 +187,99 @@ class AISClientService {
   _upsertVessels(list, mergeExisting = false, pruneStaleWhenFresh = false) {
     if (!Array.isArray(list) || list.length === 0) return 0;
     const now = Date.now();
-    const glMaxAgeMs = 24 * 3600 * 1000;
-    const maxAgeMs = 36 * 3600 * 1000;
+    const underwayMaxMs = this.feedMode === 'LIVE_RELAY' ? UNDERWAY_MAX_AGE_MS : UNDERWAY_SNAPSHOT_MAX_AGE_MS;
+    const underwayCutoff = now - underwayMaxMs;
+    const glMooredCutoff = now - GL_MOORED_MAX_AGE_MS;
+    const globalMooredCutoff = now - GLOBAL_MOORED_MAX_AGE_MS;
     let items = list;
 
     if (pruneStaleWhenFresh) {
-      let freshGl = 0;
-      let freshGlobal = 0;
+      let freshGlMoored = 0;
+      let freshGlobalMoored = 0;
       for (const v of list) {
-        if (!v || !v.mmsi) continue;
+        if (!v || !v.mmsi || !isMooredVessel(v)) continue;
         const ts = this._resolveTimestampMs(v, 0);
         if (isGreatLakesVessel(v)) {
-          if (ts && now - ts <= glMaxAgeMs) freshGl++;
-        } else if (ts && now - ts <= maxAgeMs) {
-          freshGlobal++;
+          if (ts >= glMooredCutoff) freshGlMoored++;
+        } else if (ts >= globalMooredCutoff) {
+          freshGlobalMoored++;
         }
       }
 
-      if (freshGlobal >= 1200 || freshGl >= 20) {
-        items = list.filter(v => {
-          if (!v || !v.mmsi) return false;
-          const ts = this._resolveTimestampMs(v, 0);
-          if (isGreatLakesVessel(v)) {
-            return freshGl < 20 || (ts > 0 && (now - ts) <= glMaxAgeMs);
-          }
-          return freshGlobal < 1200 || (ts > 0 && (now - ts) <= maxAgeMs);
-        });
-      }
+      items = list.filter((v) => {
+        if (!v || !v.mmsi) return false;
+        const ts = this._resolveTimestampMs(v, 0);
+        if (!isMooredVessel(v)) {
+          return ts >= underwayCutoff;
+        }
+        if (isGreatLakesVessel(v)) {
+          return freshGlMoored < 15 || ts >= glMooredCutoff;
+        }
+        return freshGlobalMoored < 500 || ts >= globalMooredCutoff;
+      });
     }
 
     let count = 0;
-    items.forEach(v => {
-      if (v && v.mmsi) {
-        const ts = this._resolveTimestampMs(v, now);
-        if (mergeExisting) {
-          const existing = this.vessels.get(v.mmsi);
-          this.vessels.set(v.mmsi, { ...(existing || {}), ...v, last_updated_ts: ts });
-        } else {
-          v.last_updated_ts = ts;
-          this.vessels.set(v.mmsi, v);
+    items.forEach((v) => {
+      if (!v || !v.mmsi) return;
+      const incomingTs = this._resolveTimestampMs(v, 0);
+      const effectiveTs = incomingTs || now;
+
+      if (mergeExisting) {
+        const existing = this.vessels.get(v.mmsi);
+        if (existing) {
+          const existingTs = getVesselTimestampMs(existing) || 0;
+          // Never overwrite a newer live position with an older snapshot/relay record
+          if (existingTs > 0 && incomingTs > 0 && incomingTs + 1000 < existingTs) {
+            const enriched = { ...existing };
+            ['imo', 'call_sign', 'destination', 'eta', 'length', 'width', 'draft', 'flag'].forEach((k) => {
+              if (!enriched[k] && v[k]) enriched[k] = v[k];
+            });
+            if (Array.isArray(v.track) && v.track.length > (enriched.track?.length || 0)) {
+              enriched.track = v.track;
+            }
+            this.vessels.set(v.mmsi, enriched);
+            return;
+          }
+          const merged = {
+            ...existing,
+            ...v,
+            last_updated_ts: effectiveTs,
+            reported_ts: effectiveTs,
+            reported_lat: v.lat,
+            reported_lon: v.lon,
+          };
+          this.vessels.set(v.mmsi, merged);
+          count++;
+          return;
         }
-        count++;
       }
+
+      if (!isMooredVessel(v) && incomingTs && incomingTs < underwayCutoff) {
+        return;
+      }
+
+      this.vessels.set(v.mmsi, {
+        ...v,
+        last_updated_ts: effectiveTs,
+        reported_ts: effectiveTs,
+        reported_lat: v.lat,
+        reported_lon: v.lon,
+      });
+      count++;
     });
     return count;
   }
 
   async fetchInitialSnapshot() {
-    // 1. Prioritize fast static CDN snapshot on GitHub Pages (<400ms) so fleet renders instantly
-    // even if the cloud relay on Render is waking up from free-tier sleep.
-    const sources = ['./vessels.json', './fleet_snapshot.json'];
+    const httpBase = this.relayUrl
+      ? this.relayUrl.replace(/^wss?:\/\//i, (m) => m.toLowerCase().startsWith('wss') ? 'https://' : 'http://').replace(/\/ws\/?$/i, '').replace(/\/+$/, '')
+      : (this.isLocalHost() ? `http://${window.location.hostname || 'localhost'}:8080` : '');
 
-    if (this.relayUrl) {
-      const httpBase = this.relayUrl.replace(/^wss?:\/\//i, (m) => m.toLowerCase().startsWith('wss') ? 'https://' : 'http://').replace(/\/ws\/?$/i, '');
-      sources.push(`${httpBase}/api/vessels`);
-    } else if (this.isLocalHost()) {
-      sources.push(`http://${window.location.hostname || 'localhost'}:8080/api/vessels`);
-    }
+    // Locally, prefer the live local relay first so dev never serves an old repo public/vessels.json
+    const sources = this.isLocalHost() && httpBase
+      ? [`${httpBase}/api/vessels`, './vessels.json', './fleet_snapshot.json']
+      : ['./vessels.json', './fleet_snapshot.json', ...(httpBase ? [`${httpBase}/api/vessels`] : [])];
 
     for (const url of sources) {
       try {
@@ -304,22 +353,29 @@ class AISClientService {
 
   detectFleetAlerts() {
     const list = Array.from(this.vessels.values());
-    if (list.length === 0) return;
+    if (list.length === 0) {
+      this.alerts = [];
+      return;
+    }
 
     const detected = [];
     const seenMmsi = new Set();
     const now = Date.now();
+    const maxAgeMs = 45 * 60 * 1000;
 
     for (const v of list) {
       if (!v || !v.mmsi || !v.name || seenMmsi.has(v.mmsi)) continue;
+      const ts = getVesselTimestampMs(v);
+      if (!ts || (now - ts) > maxAgeMs) continue; // only alert on fresh (<45m) AIS pings
+
       const sog = Number(v.sog || 0);
       const nav = String(v.nav_status || '').toLowerCase();
       const strait = String(v.strait || '');
       const type = String(v.type || '');
-      const ts = v.last_updated_ts || (v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : now);
       const ageMins = Math.max(0, Math.floor((now - ts) / 60000));
+      const areaLabel = v.lake || strait;
 
-      // 1. CRITICAL: Restricted manoeuvrability, not under command, or aground
+      // 1. Critical: Restricted manoeuvrability, not under command, or aground
       if (nav.includes('restricted') || nav.includes('not under command') || nav.includes('aground')) {
         seenMmsi.add(v.mmsi);
         detected.push({
@@ -327,17 +383,17 @@ class AISClientService {
           mmsi: v.mmsi,
           vessel: v.name,
           level: 'CRIT',
-          title: 'RESTRICTED MANEUVER',
-          details: `${v.name} (${type || 'Commercial'}) broadcasting restricted manoeuvrability in ${strait || 'fairway'}.`,
+          title: 'Restricted maneuver',
+          details: `${v.name} (${type || 'Commercial'}) reporting ${v.nav_status || 'restricted manoeuvrability'} in ${areaLabel || 'fairway'}.`,
           time: ageMins < 2 ? 'Just now' : `${ageMins}m ago`,
+          ts,
           lat: v.lat,
           lon: v.lon,
-          strait: strait,
-          sog: sog
+          strait: areaLabel,
+          sog
         });
-        if (detected.length >= 8) break;
       }
-      // 2. WARN: Near-zero speed while underway in a designated fairway/strait
+      // 2. Warning: Near-zero speed while explicitly underway in a designated fairway/strait
       else if (strait && strait !== 'High Seas' && sog < 0.6 && nav.includes('underway')) {
         seenMmsi.add(v.mmsi);
         detected.push({
@@ -345,17 +401,17 @@ class AISClientService {
           mmsi: v.mmsi,
           vessel: v.name,
           level: 'WARN',
-          title: `SPEED DROP · ${sog.toFixed(1)} KN`,
-          details: `${v.name} halted or drifting at near-zero speed in ${strait} corridor.`,
+          title: `Speed drop · ${sog.toFixed(1)} kn`,
+          details: `${v.name} slowed or drifted at near-zero speed in ${areaLabel}.`,
           time: ageMins < 2 ? 'Just now' : `${ageMins}m ago`,
+          ts,
           lat: v.lat,
           lon: v.lon,
-          strait: strait,
-          sog: sog
+          strait: areaLabel,
+          sog
         });
-        if (detected.length >= 8) break;
       }
-      // 3. WARN/INFO: Rapid transit in congested fairway (> 16.5 KN & < 45 KN)
+      // 3. Warning/Info: Rapid transit in congested fairway (> 16.5 kn & < 45 kn)
       else if (strait && strait !== 'High Seas' && sog > 16.5 && sog < 45.0 && (type.includes('Cargo') || type.includes('Tanker') || type.includes('Commercial'))) {
         seenMmsi.add(v.mmsi);
         detected.push({
@@ -363,17 +419,17 @@ class AISClientService {
           mmsi: v.mmsi,
           vessel: v.name,
           level: sog > 18.0 ? 'WARN' : 'INFO',
-          title: `HIGH SPEED · ${sog.toFixed(1)} KN`,
-          details: `${v.name} conducting high-speed transit through congested ${strait}.`,
+          title: `High speed · ${sog.toFixed(1)} kn`,
+          details: `${v.name} transiting at high speed through ${areaLabel}.`,
           time: ageMins < 2 ? 'Just now' : `${ageMins}m ago`,
+          ts,
           lat: v.lat,
           lon: v.lon,
-          strait: strait,
-          sog: sog
+          strait: areaLabel,
+          sog
         });
-        if (detected.length >= 8) break;
       }
-      // 4. INFO: Active Towing Operations in fairway
+      // 4. Info: Active towing operations in a fairway
       else if (type.includes('Tug') && sog > 1.0 && strait && strait !== 'High Seas') {
         seenMmsi.add(v.mmsi);
         detected.push({
@@ -381,23 +437,21 @@ class AISClientService {
           mmsi: v.mmsi,
           vessel: v.name,
           level: 'INFO',
-          title: `TOWING OPS · ${sog.toFixed(1)} KN`,
-          details: `${v.name} active towing operation in ${strait} shipping lane.`,
+          title: `Towing ops · ${sog.toFixed(1)} kn`,
+          details: `${v.name} actively operating in ${areaLabel}.`,
           time: ageMins < 2 ? 'Just now' : `${ageMins}m ago`,
+          ts,
           lat: v.lat,
           lon: v.lon,
-          strait: strait,
-          sog: sog
+          strait: areaLabel,
+          sog
         });
-        if (detected.length >= 8) break;
       }
     }
 
-    if (detected.length > 0) {
-      const priority = { CRIT: 0, WARN: 1, INFO: 2 };
-      detected.sort((a, b) => priority[a.level] - priority[b.level]);
-      this.alerts = detected.slice(0, 8);
-    }
+    const priority = { CRIT: 0, WARN: 1, INFO: 2 };
+    detected.sort((a, b) => (priority[a.level] - priority[b.level]) || (b.ts - a.ts));
+    this.alerts = detected.slice(0, 8);
   }
 
   setViewport(bounds) {
@@ -550,14 +604,7 @@ class AISClientService {
             this.hasPendingUpdates = true;
             this.scheduleBatchNotify();
           } else if (msg.type === 'VESSEL_UPDATE' && msg.vessel?.mmsi) {
-            const v = msg.vessel;
-            const existing = this.vessels.get(v.mmsi);
-            const now = Date.now();
-            let ts = v.last_updated ? (v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000) : null;
-            if (!ts && v.time_utc) {
-              try { ts = new Date(v.time_utc).getTime(); } catch (e) {}
-            }
-            this.vessels.set(v.mmsi, { ...(existing || {}), ...v, last_updated_ts: ts || now });
+            this._upsertVessels([msg.vessel], true, false);
             this.hasPendingUpdates = true;
             this.scheduleBatchNotify();
           }
@@ -639,62 +686,47 @@ class AISClientService {
   startLiveSimulation() {
     if (this.simInterval) return;
 
-    // Real-Time GPS Dead Reckoning Engine:
-    // Smoothly advances underway vessels in real time along their authentic heading/COG at their broadcast SOG.
-    // Coordinates stay 100% physically accurate to nautical physics.
-    // When fresh AIS packets arrive via WebSocket or cron, coordinates snap to ground-truth packets.
-    let lastTick = Date.now();
+    // Real-Time Short-Horizon Dead Reckoning Engine:
+    // Projects ONLY genuinely live underway vessels (<= 3 min old) from their authentic
+    // reported coordinates, clamped to <= 120s so ships stay accurate and never drift onto land.
+    let lastPrune = Date.now();
 
     this.simInterval = setInterval(() => {
       const now = Date.now();
-      const dtSeconds = Math.min(2.5, Math.max(0.5, (now - lastTick) / 1000));
-      lastTick = now;
 
-      let movedAny = false;
+      if (now - lastPrune >= 30000) {
+        lastPrune = now;
+        this._pruneStaleFleet(now);
+      }
+
       for (const v of this.vessels.values()) {
-        const sog = v.sog || 0;
-        const isMoored =
-          sog < 0.6 ||
-          (v.nav_status &&
-            (v.nav_status.toLowerCase().includes('moor') ||
-              v.nav_status.toLowerCase().includes('anchor') ||
-              v.nav_status.toLowerCase().includes('aground')));
+        if (isMooredVessel(v)) continue;
 
-        if (isMoored) continue;
+        const reportedTs = v.reported_ts || getVesselTimestampMs(v) || 0;
+        const elapsedMs = now - reportedTs;
+        // Never extrapolate stale underway vessels or drift past 120s beyond the true AIS fix
+        if (!reportedTs || elapsedMs < 0 || elapsedMs > 180000) continue;
 
-        // Only dead-reckon ships actively reporting live within the last 30 minutes
-        const ts = getVesselTimestampMs(v) || 0;
-        if (!ts || now - ts > 1800000) continue;
+        const baseLat = typeof v.reported_lat === 'number' ? v.reported_lat : v.lat;
+        const baseLon = typeof v.reported_lon === 'number' ? v.reported_lon : v.lon;
+        if (typeof baseLat !== 'number' || typeof baseLon !== 'number') continue;
 
-        const heading =
-          v.heading !== undefined && v.heading !== null && v.heading < 360
-            ? v.heading
-            : v.cog || 0;
-        const radHeading = (heading * Math.PI) / 180;
+        const sog = Number(v.sog || 0);
+        const course =
+          typeof v.cog === 'number' && v.cog >= 0 && v.cog < 360
+            ? v.cog
+            : (typeof v.heading === 'number' && v.heading >= 0 && v.heading < 360 ? v.heading : 0);
+        const radCourse = (course * Math.PI) / 180;
 
-        // 1 Knot = 0.514444 meters/second
-        const speedMps = sog * 0.514444;
-        const distanceM = speedMps * dtSeconds;
+        // 1 Knot = 0.514444 meters/second; cap extrapolation at 120s from last real ping
+        const clampedSec = Math.min(120, elapsedMs / 1000);
+        const distanceM = sog * 0.514444 * clampedSec;
+        const deltaLat = (distanceM * Math.cos(radCourse)) / 111320;
+        const cosLat = Math.cos((baseLat * Math.PI) / 180);
+        const deltaLon = cosLat !== 0 ? (distanceM * Math.sin(radCourse)) / (111320 * cosLat) : 0;
 
-        // Great-circle projection: 1 deg lat = 111,320m
-        const deltaLat = (distanceM * Math.cos(radHeading)) / 111320;
-        const cosLat = Math.cos((v.lat * Math.PI) / 180);
-        const deltaLon =
-          cosLat !== 0 ? (distanceM * Math.sin(radHeading)) / (111320 * cosLat) : 0;
-
-        v.lat = Number((v.lat + deltaLat).toFixed(6));
-        v.lon = Number((v.lon + deltaLon).toFixed(6));
-
-        // Maintain GPS breadcrumb trail
-        if (v.track && Array.isArray(v.track) && v.track.length > 0) {
-          const lastPt = v.track[v.track.length - 1];
-          if (Math.hypot(lastPt[0] - v.lat, lastPt[1] - v.lon) > 0.0008) {
-            v.track.push([v.lat, v.lon]);
-            if (v.track.length > 30) v.track = v.track.slice(-30);
-          }
-        }
-
-        movedAny = true;
+        v.lat = Number((baseLat + deltaLat).toFixed(6));
+        v.lon = Number((baseLon + deltaLon).toFixed(6));
       }
 
       this.hasPendingUpdates = true;

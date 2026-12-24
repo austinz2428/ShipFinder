@@ -12,6 +12,11 @@ from maritime_shared import (
     GLOBAL_FALLBACK_BOXES,
     GREAT_LAKES_BOXES,
     NAV_STATUS_MAP,
+    OPENWATERS_GLOBAL_BOXES,
+    OPENWATERS_GL_BOXES,
+    OPENWATERS_REST_URL,
+    OPENWATERS_USER_AGENT,
+    OPENWATERS_WS_URL,
     SUBSCRIPTION_BOXES,
     apply_gl_spec_enrichment,
     detect_strait_or_lake,
@@ -22,6 +27,8 @@ from maritime_shared import (
     map_ship_type,
     normalize_ts,
     process_ais_payload,
+    process_openwaters_event,
+    process_openwaters_feature,
     prune_stale_vessels,
 )
 
@@ -37,7 +44,12 @@ VESSELFINDER_API_KEY = os.environ.get("VESSELFINDER_API_KEY", "").strip()
 VESSELFINDER_POLL_SECONDS = int(os.environ.get("VESSELFINDER_POLL_SECONDS", "120"))
 MAX_VESSEL_AGE_HOURS = int(os.environ.get("AIS_MAX_AGE_HOURS", str(int(os.environ.get("AIS_MAX_AGE_DAYS", "2")) * 18)))
 GL_MAX_AGE_HOURS = int(os.environ.get("AIS_GL_MAX_AGE_HOURS", "24"))
+UNDERWAY_MAX_AGE_MINUTES = int(os.environ.get("AIS_UNDERWAY_MAX_AGE_MINUTES", "45"))
 PAGES_SEED_URL = os.environ.get("SHIPFINDER_SEED_URL", DEFAULT_PAGES_SEED_URL).strip()
+OPENWATERS_TOKEN = os.environ.get("OPENWATERS_API_KEY", "").strip()
+ENABLE_LEGACY_AISSTREAM = os.environ.get("ENABLE_LEGACY_AISSTREAM", "0").strip() == "1"
+OW_GL_SYNC_SECONDS = int(os.environ.get("OW_GL_SYNC_SECONDS", "180"))
+OW_GLOBAL_SYNC_SECONDS = int(os.environ.get("OW_GLOBAL_SYNC_SECONDS", "600"))
 
 START_TIME = time.time()
 vessels_db = {}
@@ -55,72 +67,75 @@ CORS_HEADERS = {
 def get_active_alerts():
     alerts = []
     seen_mmsi = set()
+    now_ts = time.time()
+    max_age_s = 45 * 60
     for v in vessels_db.values():
         name = v.get("name")
         mmsi = v.get("mmsi")
         if not name or not mmsi or mmsi in seen_mmsi:
             continue
+        ts = normalize_ts(v.get("last_updated"))
+        if ts <= 0 or (now_ts - ts) > max_age_s:
+            continue
+        age_mins = max(0, int((now_ts - ts) // 60))
+        time_label = "Just now" if age_mins < 2 else f"{age_mins}m ago"
         sog = float(v.get("sog", 0) or 0)
         nav = str(v.get("nav_status", "")).lower()
         strait = str(v.get("strait", "") or "")
+        area_label = v.get("lake") or strait or "fairway"
         vtype = str(v.get("type", "Commercial"))
 
         # 1. Critical: Restricted manoeuvrability, not under command, aground
         if "restricted" in nav or "not under command" in nav or "aground" in nav:
             seen_mmsi.add(mmsi)
-            alerts.append({
+            alerts.append((0, -ts, {
                 "id": f"alert-{mmsi}",
                 "mmsi": mmsi,
                 "vessel": name,
                 "level": "CRIT",
-                "title": "RESTRICTED MANEUVER",
-                "details": f"{name} ({vtype}) navigating with restricted manoeuvrability in {strait or 'fairway'}",
-                "time": "Active",
+                "title": "Restricted maneuver",
+                "details": f"{name} ({vtype}) reporting {v.get('nav_status') or 'restricted manoeuvrability'} in {area_label}.",
+                "time": time_label,
                 "lat": v.get("lat"),
                 "lon": v.get("lon"),
-                "strait": strait,
+                "strait": area_label,
                 "sog": sog,
-            })
-            if len(alerts) >= 8:
-                break
-        # 2. Warning: Speed drop / stopped in active shipping fairway
+            }))
+        # 2. Warning: Near-zero speed while explicitly underway in an active shipping fairway
         elif strait and strait != "High Seas" and sog < 0.6 and "underway" in nav:
             seen_mmsi.add(mmsi)
-            alerts.append({
+            alerts.append((1, -ts, {
                 "id": f"alert-{mmsi}",
                 "mmsi": mmsi,
                 "vessel": name,
                 "level": "WARN",
-                "title": f"SPEED DROP · {sog:.1f} KN",
-                "details": f"{name} reported near-zero speed while underway in {strait}",
-                "time": "Active",
+                "title": f"Speed drop · {sog:.1f} kn",
+                "details": f"{name} slowed or drifted at near-zero speed in {area_label}.",
+                "time": time_label,
                 "lat": v.get("lat"),
                 "lon": v.get("lon"),
-                "strait": strait,
+                "strait": area_label,
                 "sog": sog,
-            })
-            if len(alerts) >= 8:
-                break
-        # 3. Warning/Info: High transit speed in restricted fairway
-        elif strait and strait != "High Seas" and 16.5 < sog < 50.0:
+            }))
+        # 3. Warning/Info: High transit speed in congested fairway
+        elif strait and strait != "High Seas" and 16.5 < sog < 45.0:
             seen_mmsi.add(mmsi)
-            alerts.append({
+            alerts.append((1 if sog > 18.0 else 2, -ts, {
                 "id": f"alert-{mmsi}",
                 "mmsi": mmsi,
                 "vessel": name,
                 "level": "WARN" if sog > 18.0 else "INFO",
-                "title": f"HIGH SPEED · {sog:.1f} KN",
-                "details": f"{name} navigating at high velocity through {strait}",
-                "time": "Active",
+                "title": f"High speed · {sog:.1f} kn",
+                "details": f"{name} transiting at high speed through {area_label}.",
+                "time": time_label,
                 "lat": v.get("lat"),
                 "lon": v.get("lon"),
-                "strait": strait,
+                "strait": area_label,
                 "sog": sog,
-            })
-            if len(alerts) >= 8:
-                break
+            }))
 
-    return alerts[:6]
+    alerts.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in alerts[:8]]
 
 
 def init_global_fleet():
@@ -138,6 +153,7 @@ def init_global_fleet():
         fleet,
         max_age_hours=MAX_VESSEL_AGE_HOURS,
         gl_max_age_hours=GL_MAX_AGE_HOURS,
+        underway_max_age_minutes=UNDERWAY_MAX_AGE_MINUTES,
         logger=logger,
     )
 
@@ -145,19 +161,19 @@ def init_global_fleet():
 vessels_db = init_global_fleet()
 
 
-def _evict_if_full():
-    """Keep vessels_db bounded for 512MB cloud free tier while favoring recent Great Lakes vessels."""
-    if len(vessels_db) <= 25000:
+def _evict_if_full(target_size=25000):
+    """Keep vessels_db bounded for 512MB cloud free tier in one fast pass, favoring recent Great Lakes vessels."""
+    overflow = len(vessels_db) - target_size
+    if overflow <= 0:
         return
     evictable = [
         k for k, item in vessels_db.items()
         if not is_great_lakes_vessel(item)
     ]
-    if evictable:
-        oldest = min(evictable, key=lambda k: normalize_ts(vessels_db[k].get("last_updated")))
-    else:
-        oldest = min(vessels_db.keys(), key=lambda k: normalize_ts(vessels_db[k].get("last_updated")))
-    del vessels_db[oldest]
+    pool = evictable if len(evictable) >= overflow else list(vessels_db.keys())
+    pool.sort(key=lambda k: normalize_ts(vessels_db[k].get("last_updated")))
+    for k in pool[:overflow]:
+        del vessels_db[k]
 
 
 def _in_viewport(v, bounds):
@@ -221,12 +237,13 @@ async def batch_broadcast_worker():
     while True:
         await asyncio.sleep(0.25)
         now_ts = time.time()
-        if (now_ts - last_prune_ts) >= 900:
+        if (now_ts - last_prune_ts) >= 300:
             last_prune_ts = now_ts
             vessels_db = prune_stale_vessels(
                 vessels_db,
                 max_age_hours=MAX_VESSEL_AGE_HOURS,
                 gl_max_age_hours=GL_MAX_AGE_HOURS,
+                underway_max_age_minutes=UNDERWAY_MAX_AGE_MINUTES,
                 logger=logger,
             )
         if not update_batch or not connected_clients:
@@ -276,6 +293,96 @@ async def batch_broadcast_worker():
         for c in stale:
             connected_clients.discard(c)
             client_viewports.pop(c, None)
+
+
+async def openwaters_ws_worker(boxes, label="Great Lakes"):
+    """Persistent Open Waters AIS /v1/stream WebSocket for live Great Lakes updates."""
+    headers = {"User-Agent": OPENWATERS_USER_AGENT}
+    if OPENWATERS_TOKEN:
+        headers["Authorization"] = f"Bearer {OPENWATERS_TOKEN}"
+    timeout = ClientTimeout(total=None, sock_connect=30)
+    async with ClientSession(timeout=timeout, headers=headers) as session:
+        while True:
+            try:
+                logger.info("[%s] Connecting to Open Waters AIS: %s", label, OPENWATERS_WS_URL)
+                async with session.ws_connect(OPENWATERS_WS_URL, heartbeat=25.0, timeout=30) as ws:
+                    await ws.send_str(json.dumps({"type": "subscribe", "bbox": boxes}))
+                    logger.info("[%s] Subscribed to %d Open Waters boxes.", label, len(boxes))
+                    async for msg in ws:
+                        if msg.type != WSMsgType.TEXT:
+                            if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                                break
+                            continue
+                        try:
+                            data = json.loads(msg.data)
+                        except Exception:
+                            continue
+                        if data.get("type") == "error":
+                            logger.warning("[%s] Open Waters error: %s", label, data.get("error"))
+                            break
+                        if data.get("type") != "event":
+                            continue
+                        mmsi = process_openwaters_event(data, vessels_db, update_batch=update_batch)
+                        if mmsi is not None:
+                            _evict_if_full()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning("[%s] Open Waters WS error: %s. Reconnecting in 8s...", label, e)
+                await asyncio.sleep(8)
+
+
+async def _fetch_openwaters_bbox_group(session, boxes, label, delay_s=2.2):
+    updated = 0
+    for s, w, n, e in boxes:
+        url = f"{OPENWATERS_REST_URL}?bbox={s},{w},{n},{e}"
+        try:
+            async with session.get(url) as resp:
+                if resp.status == 429:
+                    retry_after = float(resp.headers.get("Retry-After", "15") or 15)
+                    logger.warning("[%s] Open Waters REST 429 on bbox=%s,%s,%s,%s; backing off %.0fs.", label, s, w, n, e, min(retry_after, 30))
+                    await asyncio.sleep(min(retry_after, 30))
+                    continue
+                if resp.status != 200:
+                    logger.warning("[%s] Open Waters REST HTTP %d on bbox=%s,%s,%s,%s", label, resp.status, s, w, n, e)
+                    continue
+                payload = await resp.json()
+                for feat in payload.get("features") or ():
+                    if process_openwaters_feature(feat, vessels_db, update_batch=update_batch) is not None:
+                        updated += 1
+                _evict_if_full()
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            logger.warning("[%s] Open Waters REST error on bbox=%s,%s,%s,%s: %s", label, s, w, n, e, err)
+        await asyncio.sleep(delay_s)
+    return updated
+
+
+async def openwaters_rest_sync_worker():
+    """Politely refresh full Great Lakes + key global corridor snapshots from Open Waters AIS."""
+    headers = {"User-Agent": OPENWATERS_USER_AGENT}
+    if OPENWATERS_TOKEN:
+        headers["Authorization"] = f"Bearer {OPENWATERS_TOKEN}"
+    timeout = ClientTimeout(total=20, connect=10)
+    last_global_ts = 0.0
+    async with ClientSession(timeout=timeout, headers=headers) as session:
+        while True:
+            try:
+                gl_updated = await _fetch_openwaters_bbox_group(session, OPENWATERS_GL_BOXES, "GL-REST", delay_s=2.0)
+                gl_total = sum(1 for v in vessels_db.values() if is_great_lakes_vessel(v))
+                logger.info("[GL-REST] Synced %d Great Lakes updates (tracked GL=%d, total=%d).", gl_updated, gl_total, len(vessels_db))
+
+                now_ts = time.time()
+                if (now_ts - last_global_ts) >= OW_GLOBAL_SYNC_SECONDS:
+                    last_global_ts = now_ts
+                    global_updated = await _fetch_openwaters_bbox_group(session, OPENWATERS_GLOBAL_BOXES, "Global-REST", delay_s=2.6)
+                    logger.info("[Global-REST] Synced %d global corridor updates (total=%d).", global_updated, len(vessels_db))
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:
+                logger.warning("[OpenWaters-REST] Cycle error: %s", err)
+            await asyncio.sleep(OW_GL_SYNC_SECONDS)
 
 
 async def aisstream_worker(boxes, label="Global", fallback_boxes=None):
@@ -433,11 +540,12 @@ async def handle_health(request):
     return web.json_response({
         "status": "online",
         "service": "ShipFinder 3D Tactical Cloud Relay",
+        "provider": "Open Waters AIS",
         "tracked_vessels": len(vessels_db),
         "great_lakes_vessels": gl_count,
         "connected_clients": len(connected_clients),
         "uptime_seconds": round(time.time() - START_TIME, 1),
-        "version": "2.3.0",
+        "version": "2.4.0",
     }, headers=CORS_HEADERS)
 
 
@@ -507,69 +615,153 @@ async def handle_get_vessel_by_mmsi(request):
 
 
 photo_cache = {}
-TYPE_DEFAULT_PHOTOS = {
-    "Tanker": "https://images.unsplash.com/photo-1559136555-9303baea8ebd?auto=format&fit=crop&w=800&q=80",
-    "Cargo Ship": "https://images.unsplash.com/photo-1518241353330-0f7941c2d9b5?auto=format&fit=crop&w=800&q=80",
-    "Pleasure Craft": "https://images.unsplash.com/photo-1569263979104-865ab7cd8d17?auto=format&fit=crop&w=800&q=80",
-    "Tug / Tow": "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=800&q=80",
-    "Fishing": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=800&q=80",
-    "Passenger": "https://images.unsplash.com/photo-1548574505-5e239809ee19?auto=format&fit=crop&w=800&q=80",
-}
+_SHIP_PHOTO_TERMS = (
+    "ship", "vessel", "freighter", "bulk carrier", "laker", "tanker",
+    "tug", "barge", "steamer", "cargo", "container", "imo ", "great lakes",
+    "lake superior", "lake huron", "lake michigan", "lake erie", "lake ontario",
+    "seaway", "welland", "locks", "watercraft", "ferry", "yacht", "trawler",
+)
+_BAD_PHOTO_TERMS = (
+    "library", "park", "logo", "flag", "map", "stamp", "hotel",
+    "building", "bridge", "statue", "painting", "drawing", "diagram",
+)
 
 
 async def handle_get_vessel_photo(request):
+    """Look up a verified real photo of the vessel on Wikimedia Commons / Wikipedia (no generic stock fakes)."""
     name = request.query.get("name", "").strip()
-    vtype = request.query.get("type", "Cargo Ship").strip()
+    imo_raw = request.query.get("imo", "").strip()
+    imo = int(imo_raw) if imo_raw.isdigit() else 0
+    cache_key = f"{imo}:{name.upper()}"
 
-    if name in photo_cache:
-        return web.json_response(photo_cache[name], headers=CORS_HEADERS)
+    if cache_key in photo_cache:
+        return web.json_response(photo_cache[cache_key], headers=CORS_HEADERS)
 
-    clean_name = name.replace("MV ", "").replace("SS ", "").strip().title()
-    queries = [
-        f"MV {clean_name}",
-        clean_name,
-        f"{clean_name} (ship)",
-        f"SS {clean_name}",
-    ]
-
-    photo_url = None
+    clean = " ".join(
+        tok for tok in name.replace(".", " ").split()
+        if tok.upper() not in ("MV", "SS", "MT", "MS", "RV", "USCGC", "CCGS")
+    ).strip()
+    words = [w.lower() for w in clean.split() if w]
+    tokens = [w for w in words if len(w) > 2] or words
     loop = asyncio.get_event_loop()
 
-    def search_wiki():
-        for q in queries:
-            url = f"https://en.wikipedia.org/w/api.php?action=query&titles={urllib.parse.quote(q)}&prop=pageimages&format=json&pithumbsize=800"
-            req = urllib.request.Request(url, headers={"User-Agent": "ShipFinderTactical/1.0"})
+    def _fetch_json(url):
+        req = urllib.request.Request(url, headers={"User-Agent": OPENWATERS_USER_AGENT})
+        with urllib.request.urlopen(req, timeout=4.0) as res:
+            return json.loads(res.read().decode("utf-8"))
+
+    def _valid_ii(ii):
+        if not ii or ii.get("mime") not in ("image/jpeg", "image/png", "image/webp"):
+            return False
+        w, h = ii.get("width", 0), ii.get("height", 0)
+        return w >= 400 and h >= 240 and h <= w * 1.15 and bool(ii.get("thumburl") or ii.get("url"))
+
+    def search_verified_photo():
+        # 1. Exact IMO match on Wikimedia Commons
+        if imo:
             try:
-                with urllib.request.urlopen(req, timeout=2.5) as res:
-                    data = json.loads(res.read().decode("utf-8"))
-                    pages = data.get("query", {}).get("pages", {})
-                    for _, p in pages.items():
-                        if "thumbnail" in p:
-                            return p["thumbnail"]["source"]
+                q = urllib.parse.quote(f"IMO {imo}")
+                u = (
+                    f"https://commons.wikimedia.org/w/api.php?action=query&generator=search"
+                    f"&gsrnamespace=6&gsrlimit=6&gsrsearch={q}&prop=imageinfo"
+                    f"&iiprop=url|size|mime|extmetadata&iiurlwidth=800&format=json"
+                )
+                pages = _fetch_json(u).get("query", {}).get("pages", {})
+                best = None
+                for p in pages.values():
+                    ii = (p.get("imageinfo") or [{}])[0]
+                    if not _valid_ii(ii):
+                        continue
+                    title = p.get("title") or ""
+                    tl = title.lower()
+                    desc = ((ii.get("extmetadata") or {}).get("ImageDescription") or {}).get("value", "").lower()
+                    if str(imo) not in tl and str(imo) not in desc:
+                        continue
+                    score = (10 if str(imo) in tl else 6) + (2 if ii.get("width", 0) > ii.get("height", 0) else 0)
+                    if not best or score > best[0]:
+                        best = (score, ii.get("thumburl") or ii.get("url"), "Wikimedia Commons", f"https://commons.wikimedia.org/wiki/{urllib.parse.quote(title)}")
+                if best:
+                    return best[1:]
             except Exception:
                 pass
-        return None
 
-    try:
-        photo_url = await loop.run_in_executor(None, search_wiki)
-    except Exception:
-        pass
+        # 2. Wikimedia Commons name search with strict maritime verification
+        if len(tokens) >= 2 or (len(tokens) == 1 and len(tokens[0]) >= 6):
+            try:
+                q = urllib.parse.quote(clean)
+                u = (
+                    f"https://commons.wikimedia.org/w/api.php?action=query&generator=search"
+                    f"&gsrnamespace=6&gsrlimit=8&gsrsearch={q}&prop=imageinfo"
+                    f"&iiprop=url|size|mime|extmetadata&iiurlwidth=800&format=json"
+                )
+                pages = _fetch_json(u).get("query", {}).get("pages", {})
+                best = None
+                for p in pages.values():
+                    ii = (p.get("imageinfo") or [{}])[0]
+                    if not _valid_ii(ii):
+                        continue
+                    title = p.get("title") or ""
+                    tl = title.lower().replace(".", " ").replace("_", " ").replace("-", " ")
+                    if not all(tok in tl for tok in tokens):
+                        continue
+                    meta = ii.get("extmetadata") or {}
+                    desc = (meta.get("ImageDescription") or {}).get("value", "").lower()
+                    cats = (meta.get("Categories") or {}).get("value", "").lower()
+                    combined = f"{tl} {desc} {cats}"
+                    if not any(term in combined for term in _SHIP_PHOTO_TERMS):
+                        continue
+                    if any(bad in tl for bad in _BAD_PHOTO_TERMS):
+                        continue
+                    score = (3 if ii.get("width", 0) > ii.get("height", 0) else 0) + (4 if "imo " in combined else 0)
+                    if not best or score > best[0]:
+                        best = (score, ii.get("thumburl") or ii.get("url"), "Wikimedia Commons", f"https://commons.wikimedia.org/wiki/{urllib.parse.quote(title)}")
+                if best:
+                    return best[1:]
+            except Exception:
+                pass
 
-    source = "Wikimedia Commons" if photo_url else "Maritime Fleet Archive"
-    if not photo_url:
-        for k, v in TYPE_DEFAULT_PHOTOS.items():
-            if k.lower() in vtype.lower():
-                photo_url = v
-                break
-        if not photo_url:
-            photo_url = TYPE_DEFAULT_PHOTOS["Cargo Ship"]
+        # 3. Wikipedia ship search with strict title + extract check
+        if len(tokens) >= 2:
+            try:
+                q = urllib.parse.quote(f"{clean} ship")
+                u = (
+                    f"https://en.wikipedia.org/w/api.php?action=query&generator=search"
+                    f"&gsrlimit=4&gsrsearch={q}&prop=pageimages|extracts"
+                    f"&exintro=1&explaintext=1&exchars=320&pithumbsize=800&format=json"
+                )
+                pages = _fetch_json(u).get("query", {}).get("pages", {})
+                for p in pages.values():
+                    thumb = (p.get("thumbnail") or {}).get("source")
+                    if not thumb or thumb.lower().endswith((".svg", ".gif")):
+                        continue
+                    title = p.get("title") or ""
+                    tl = title.lower().replace(".", " ")
+                    extract = (p.get("extract") or "").lower()
+                    if not all(tok in tl for tok in tokens):
+                        continue
+                    if not any(term in f"{tl} {extract}" for term in _SHIP_PHOTO_TERMS):
+                        continue
+                    return thumb, "Wikipedia", f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title)}"
+            except Exception:
+                pass
+
+        return None, None, None
+
+    photo_url, source, page_url = None, None, None
+    if name and not name.upper().startswith("VESSEL-"):
+        try:
+            photo_url, source, page_url = await loop.run_in_executor(None, search_verified_photo)
+        except Exception:
+            pass
 
     result = {
         "name": name,
+        "imo": imo or None,
         "photo_url": photo_url,
         "source": source,
+        "page_url": page_url,
     }
-    photo_cache[name] = result
+    photo_cache[cache_key] = result
     return web.json_response(result, headers=CORS_HEADERS)
 
 
@@ -664,12 +856,15 @@ def create_app():
             app.router.add_static("/assets", path=assets_dir, name="assets")
 
     async def start_background_tasks(app_instance):
-        logger.info("Starting background tasks: Global AISStream, Dedicated Great Lakes AISStream, Broadcaster")
+        logger.info("Starting background tasks: Open Waters AIS (GL WS + GL/Global REST), Broadcaster")
         tasks = [
-            asyncio.create_task(aisstream_worker(SUBSCRIPTION_BOXES, "Global", fallback_boxes=GLOBAL_FALLBACK_BOXES)),
-            asyncio.create_task(aisstream_worker(GREAT_LAKES_BOXES, "Great Lakes")),
+            asyncio.create_task(openwaters_rest_sync_worker()),
+            asyncio.create_task(openwaters_ws_worker(OPENWATERS_GL_BOXES, "Great Lakes")),
             asyncio.create_task(batch_broadcast_worker()),
         ]
+        if ENABLE_LEGACY_AISSTREAM:
+            logger.info("Legacy AISStream fallback enabled via ENABLE_LEGACY_AISSTREAM=1.")
+            tasks.append(asyncio.create_task(aisstream_worker(SUBSCRIPTION_BOXES, "Global", fallback_boxes=GLOBAL_FALLBACK_BOXES)))
         if VESSELFINDER_API_KEY:
             tasks.append(asyncio.create_task(vesselfinder_api_worker()))
         app_instance["bg_tasks"] = tasks

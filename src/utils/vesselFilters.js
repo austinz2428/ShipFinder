@@ -1,3 +1,8 @@
+export const UNDERWAY_MAX_AGE_MS = 30 * 60 * 1000;
+export const UNDERWAY_SNAPSHOT_MAX_AGE_MS = 45 * 60 * 1000;
+export const GL_MOORED_MAX_AGE_MS = 24 * 3600 * 1000;
+export const GLOBAL_MOORED_MAX_AGE_MS = 36 * 3600 * 1000;
+
 /**
  * Determine whether a vessel record is within the Great Lakes or St. Lawrence Seaway.
  */
@@ -12,16 +17,32 @@ export function isGreatLakesVessel(v) {
 }
 
 /**
- * Resolve a vessel timestamp into epoch milliseconds (or null if missing/invalid).
+ * Return true when a vessel is stationary (moored, anchored, aground, or < 0.5 kn).
+ */
+export function isMooredVessel(v) {
+  if (!v) return false;
+  const nav = String(v.nav_status || '').toLowerCase();
+  if (nav.includes('moor') || nav.includes('anchor') || nav.includes('aground')) return true;
+  const sog = Number(v.sog ?? 0);
+  return !Number.isFinite(sog) || sog < 0.5;
+}
+
+/**
+ * Resolve a vessel's authentic AIS report timestamp into epoch milliseconds (or null).
  */
 export function getVesselTimestampMs(v) {
   if (!v) return null;
-  let ts = v.last_updated_ts;
+  let ts = v.reported_ts || v.last_updated_ts;
   if (!ts && v.last_updated) {
     ts = v.last_updated > 1e11 ? v.last_updated : v.last_updated * 1000;
   }
   if (!ts && v.time_utc) {
-    const parsed = new Date(v.time_utc).getTime();
+    const raw = String(v.time_utc).trim();
+    let parsed = new Date(raw).getTime();
+    if (!Number.isFinite(parsed)) {
+      const cleaned = raw.replace(' UTC', 'Z').replace(' +0000', 'Z').replace(' ', 'T');
+      parsed = new Date(cleaned).getTime();
+    }
     if (Number.isFinite(parsed) && parsed > 0) ts = parsed;
   }
   return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : null;
@@ -60,6 +81,21 @@ export function isRecentVessel(v, maxAgeMs = 3600000, now = Date.now()) {
 }
 
 /**
+ * Return true if a vessel's position is considered reliable:
+ * underway vessels must be fresh (<= underwayMaxAgeMs); moored vessels stay valid longer.
+ */
+export function isVesselPositionAccurate(
+  v,
+  { underwayMaxAgeMs = UNDERWAY_MAX_AGE_MS, mooredMaxAgeMs = GLOBAL_MOORED_MAX_AGE_MS, now = Date.now() } = {}
+) {
+  const ts = getVesselTimestampMs(v);
+  if (!ts) return false;
+  const ageMs = now - ts;
+  if (isMooredVessel(v)) return ageMs <= mooredMaxAgeMs;
+  return ageMs <= underwayMaxAgeMs;
+}
+
+/**
  * Choose the best initial vessel to focus on page load (prefer live moving Great Lakes traffic).
  */
 export function pickBestInitialVessel(vessels, now = Date.now()) {
@@ -73,17 +109,20 @@ export function pickBestInitialVessel(vessels, now = Date.now()) {
     const ts = getVesselTimestampMs(v) || 0;
     const ageMs = ts ? Math.max(0, now - ts) : Number.MAX_SAFE_INTEGER;
     const isGL = isGreatLakesVessel(v);
-    const isMoving = (v.sog || 0) >= 0.5;
+    const isMoving = !isMooredVessel(v);
+
+    // Never auto-pick stale underway positions on load
+    if (isMoving && ageMs > UNDERWAY_SNAPSHOT_MAX_AGE_MS) continue;
 
     let tier = 0;
-    if (isGL && ageMs <= 1800000 && isMoving) tier = 6;       // Live (<30m) moving GL ship
-    else if (isGL && ageMs <= 1800000) tier = 5;               // Live (<30m) GL ship
-    else if (isGL && ageMs <= 86400000 && isMoving) tier = 4;  // Today (<24h) moving GL ship
-    else if (ageMs <= 1800000 && isMoving) tier = 3;           // Live (<30m) moving global ship
-    else if (isGL && ageMs <= 86400000) tier = 2;              // Today (<24h) GL ship
-    else if (ageMs <= 86400000) tier = 1;                      // Today global ship
+    if (isGL && ageMs <= UNDERWAY_MAX_AGE_MS && isMoving) tier = 6;  // Live (<30m) moving GL ship
+    else if (isGL && ageMs <= UNDERWAY_MAX_AGE_MS) tier = 5;          // Live (<30m) GL ship
+    else if (ageMs <= UNDERWAY_MAX_AGE_MS && isMoving) tier = 4;      // Live (<30m) moving global ship
+    else if (isGL && ageMs <= GL_MOORED_MAX_AGE_MS) tier = 3;         // Recent moored GL ship
+    else if (ageMs <= UNDERWAY_MAX_AGE_MS) tier = 2;                  // Live global moored ship
+    else if (ageMs <= GLOBAL_MOORED_MAX_AGE_MS) tier = 1;             // Recent global moored ship
 
-    const recencyBonus = ts ? Math.max(0, 1 - ageMs / (7 * 86400000)) : 0;
+    const recencyBonus = ts ? Math.max(0, 1 - ageMs / (36 * 3600000)) : 0;
     const speedBonus = Math.min(0.2, ((v.sog || 0) / 100));
     const score = tier * 10 + recencyBonus + speedBonus;
 

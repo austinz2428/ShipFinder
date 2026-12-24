@@ -7,6 +7,43 @@ import time
 import urllib.request
 
 DEFAULT_PAGES_SEED_URL = "https://austinz2428.github.io/ShipFinder/vessels.json"
+OPENWATERS_WS_URL = "wss://ais.openwaters.io/v1/stream"
+OPENWATERS_REST_URL = "https://ais.openwaters.io/v1/vessels"
+OPENWATERS_USER_AGENT = "ShipFinder/2.4 (+https://github.com/AustinZ2428/ShipFinder)"
+OPENWATERS_VESSEL_MSG_TYPES = {
+    "PositionReport",
+    "StandardClassBPositionReport",
+    "ExtendedClassBPositionReport",
+    "ShipStaticData",
+    "StaticDataReport",
+}
+
+# Tight Open Waters anonymous boxes ([minLat, minLon, maxLat, maxLon]).
+# Sum of OPENWATERS_GL_BOXES is 89.58 sq deg (< 100 sq deg anonymous WebSocket limit).
+OPENWATERS_GL_BOXES = [
+    [46.4, -92.3, 49.0, -84.3],  # Lake Superior (20.8)
+    [41.5, -88.1, 46.6, -84.3],  # Lake Michigan + Straits of Mackinac + Soo Locks (19.38)
+    [42.2, -84.5, 46.4, -79.7],  # Lake Huron + Georgian Bay + St. Clair (20.16)
+    [41.3, -83.6, 43.3, -78.8],  # Lake Erie + Detroit River + Welland Canal (9.6)
+    [43.1, -79.9, 44.5, -75.9],  # Lake Ontario + Thousand Islands (5.6)
+    [44.5, -76.0, 47.2, -70.8],  # St. Lawrence Seaway (Kingston -> Montreal -> Quebec City) (14.04)
+]
+
+# Key global shipping chokepoints for Open Waters REST sync (each box <= 100 sq deg).
+OPENWATERS_GLOBAL_BOXES = [
+    [49.5, -2.0, 52.0, 3.0],      # Dover Strait / English Channel (12.5)
+    [40.8, 28.5, 41.5, 29.5],     # Bosphorus Strait (0.7)
+    [35.0, -6.5, 37.0, -5.0],     # Strait of Gibraltar (3.0)
+    [27.5, 32.0, 32.0, 33.5],     # Suez Canal (6.75)
+    [1.0, 103.0, 2.0, 104.5],     # Strait of Malacca / Singapore (1.5)
+    [8.0, -80.5, 10.0, -79.0],    # Panama Canal (3.0)
+    [51.5, 2.5, 54.5, 9.0],       # Rotterdam / North Sea (19.5)
+    [54.0, 9.0, 61.0, 22.0],      # Baltic Sea / Skagerrak / Oslo (91.0)
+    [36.0, -77.0, 42.0, -69.5],   # US Mid-Atlantic / NY Harbor (45.0)
+    [27.5, -96.0, 30.2, -88.5],   # US Gulf / Houston / New Orleans (20.25)
+    [32.3, -121.0, 35.0, -116.8], # SoCal / LA-Long Beach (11.34)
+    [46.5, -125.0, 49.5, -122.0], # Puget Sound / Seattle / Vancouver (9.0)
+]
 
 NAV_STATUS_MAP = {
     0: "Underway using engine",
@@ -248,7 +285,7 @@ GREAT_LAKES_SPECS = {entry["mmsi"]: entry for entry in GREAT_LAKES_LEGENDS}
 
 
 def normalize_ts(ts):
-    """Normalize epoch or ISO-8601 timestamp to float seconds."""
+    """Normalize epoch, ISO-8601 (including ns Z timestamps), or Go-style UTC timestamp."""
     if not ts:
         return 0.0
     try:
@@ -256,11 +293,38 @@ def normalize_ts(ts):
         return val / 1000.0 if val > 1e11 else val
     except (ValueError, TypeError):
         if isinstance(ts, str):
+            raw = ts.strip()
+            cleaned = raw.replace(" UTC", "").replace(" +0000", "+00:00")
+            if cleaned.endswith("Z"):
+                cleaned = cleaned[:-1] + "+00:00"
+            if "." in cleaned and ("+" in cleaned or "-" in cleaned[10:]):
+                tz_idx = cleaned.rfind("+")
+                if tz_idx == -1:
+                    tz_idx = cleaned.rfind("-", 10)
+                if tz_idx > 0:
+                    prefix, tz_part = cleaned[:tz_idx].rstrip(), cleaned[tz_idx:]
+                    if "." in prefix:
+                        main, frac = prefix.split(".", 1)
+                        cleaned = f"{main}.{frac[:6]}{tz_part}"
             try:
-                return datetime.fromisoformat(ts.strip().replace("Z", "+00:00")).timestamp()
+                return datetime.fromisoformat(cleaned).timestamp()
             except ValueError:
                 return 0.0
         return 0.0
+
+
+def is_moored_vessel(v):
+    """Return True when a vessel is stationary (moored, anchored, aground, or < 0.5 kn)."""
+    if not isinstance(v, dict):
+        return False
+    nav = str(v.get("nav_status") or "").lower()
+    if "moor" in nav or "anchor" in nav or "aground" in nav:
+        return True
+    try:
+        sog = float(v.get("sog", 0) or 0)
+    except (ValueError, TypeError):
+        sog = 0.0
+    return sog < 0.5
 
 
 def get_country_from_mmsi(mmsi):
@@ -326,6 +390,41 @@ def get_country_from_mmsi(mmsi):
     if mid == 345:
         return "Mexico"
     return "International"
+
+
+ISO_COUNTRY_NAMES = {
+    "AG": "Antigua & Barbuda", "AR": "Argentina", "AU": "Australia", "BB": "Barbados",
+    "BD": "Bangladesh", "BE": "Belgium", "BG": "Bulgaria", "BH": "Bahrain",
+    "BM": "Bermuda", "BR": "Brazil", "BS": "Bahamas", "BZ": "Belize",
+    "CA": "Canada", "CL": "Chile", "CM": "Cameroon", "CN": "China",
+    "CO": "Colombia", "CY": "Cyprus", "DE": "Germany", "DK": "Denmark",
+    "EE": "Estonia", "EG": "Egypt", "ES": "Spain", "FI": "Finland",
+    "FR": "France", "GB": "United Kingdom", "GI": "Gibraltar", "GR": "Greece",
+    "HK": "Hong Kong", "HR": "Croatia", "ID": "Indonesia", "IE": "Ireland",
+    "IL": "Israel", "IM": "Isle of Man", "IN": "India", "IS": "Iceland",
+    "IT": "Italy", "JP": "Japan", "KH": "Cambodia", "KN": "St. Kitts & Nevis",
+    "KR": "South Korea", "KW": "Kuwait", "KY": "Cayman Islands", "LK": "Sri Lanka",
+    "LR": "Liberia", "LT": "Lithuania", "LV": "Latvia", "MH": "Marshall Islands",
+    "MM": "Myanmar", "MT": "Malta", "MU": "Mauritius", "MX": "Mexico",
+    "MY": "Malaysia", "NG": "Nigeria", "NL": "Netherlands", "NO": "Norway",
+    "NZ": "New Zealand", "OM": "Oman", "PA": "Panama", "PE": "Peru",
+    "PH": "Philippines", "PK": "Pakistan", "PL": "Poland", "PT": "Portugal",
+    "PW": "Palau", "QA": "Qatar", "RO": "Romania", "RU": "Russia",
+    "SA": "Saudi Arabia", "SC": "Seychelles", "SE": "Sweden", "SG": "Singapore",
+    "SL": "Sierra Leone", "SN": "Senegal", "TG": "Togo", "TH": "Thailand",
+    "TR": "Turkey", "TW": "Taiwan", "TZ": "Tanzania", "UA": "Ukraine",
+    "US": "USA", "VC": "St. Vincent", "VG": "British Virgin Islands",
+    "VN": "Vietnam", "VU": "Vanuatu", "ZA": "South Africa",
+}
+
+
+def resolve_flag_name(flag_code, fallback="International"):
+    if not isinstance(flag_code, str):
+        return fallback
+    code = flag_code.strip().upper()
+    if len(code) != 2 or not code.isalpha():
+        return fallback
+    return ISO_COUNTRY_NAMES.get(code, code)
 
 
 def map_ship_type(type_code):
@@ -478,51 +577,90 @@ def seed_legends_into_fleet(fleet):
         apply_gl_spec_enrichment(v, mmsi)
 
 
-def prune_stale_vessels(fleet, max_age_hours=36, gl_max_age_hours=24, min_total=1500, min_gl=20, logger=None):
-    """Drop multi-day offline vessels while keeping enough recent ships in both GL and global basins."""
+def prune_stale_vessels(
+    fleet,
+    max_age_hours=36,
+    gl_max_age_hours=24,
+    underway_max_age_minutes=45,
+    min_total=1500,
+    min_gl=20,
+    logger=None,
+):
+    """Keep moored ships up to 24–36h, but strictly expire outdated underway/moving positions."""
     now_ts = time.time()
-    gl_cutoff = now_ts - (gl_max_age_hours * 3600)
-    global_cutoff = now_ts - (max_age_hours * 3600)
+    gl_moored_cutoff = now_ts - (gl_max_age_hours * 3600)
+    global_moored_cutoff = now_ts - (max_age_hours * 3600)
+    underway_cutoff = now_ts - (underway_max_age_minutes * 60)
     hard_cutoff = now_ts - (72 * 3600)
 
-    gl_items = []
-    other_items = []
+    gl_kept = []
+    gl_moored_all = []
+    other_kept = []
+    other_moored_all = []
+    dropped_underway = 0
+
     for k, v in fleet.items():
-        if is_great_lakes_vessel(v):
-            gl_items.append((k, v))
+        ts = normalize_ts(v.get("last_updated"))
+        moored = is_moored_vessel(v)
+        is_gl = is_great_lakes_vessel(v)
+
+        if not moored:
+            # Never keep outdated moving ships on the water
+            if ts >= underway_cutoff:
+                (gl_kept if is_gl else other_kept).append((k, v))
+            else:
+                dropped_underway += 1
+            continue
+
+        if is_gl:
+            gl_moored_all.append((k, v))
+            if ts >= gl_moored_cutoff:
+                gl_kept.append((k, v))
         else:
-            other_items.append((k, v))
+            other_moored_all.append((k, v))
+            if ts >= global_moored_cutoff:
+                other_kept.append((k, v))
 
-    gl_items.sort(key=lambda kv: normalize_ts(kv[1].get("last_updated")), reverse=True)
-    fresh_gl = [(k, v) for k, v in gl_items if normalize_ts(v.get("last_updated")) >= gl_cutoff]
-    if len(fresh_gl) >= min_gl:
-        kept_gl = fresh_gl
-    else:
-        kept_gl = [(k, v) for k, v in gl_items if normalize_ts(v.get("last_updated")) >= hard_cutoff]
-        if len(kept_gl) < min_gl:
-            kept_gl = gl_items[:min_gl]
+    # Only fall back to slightly older moored ships if basin count is tiny (never revive stale underway boats)
+    if len(gl_kept) < min_gl:
+        gl_moored_all.sort(key=lambda kv: normalize_ts(kv[1].get("last_updated")), reverse=True)
+        existing_keys = {k for k, _ in gl_kept}
+        for k, v in gl_moored_all:
+            if k in existing_keys:
+                continue
+            if normalize_ts(v.get("last_updated")) < hard_cutoff and len(gl_kept) >= min_gl:
+                break
+            gl_kept.append((k, v))
+            existing_keys.add(k)
+            if len(gl_kept) >= min_gl:
+                break
 
-    other_items.sort(key=lambda kv: normalize_ts(kv[1].get("last_updated")), reverse=True)
-    fresh_other = [(k, v) for k, v in other_items if normalize_ts(v.get("last_updated")) >= global_cutoff]
-    if len(fresh_other) >= min_total:
-        kept_other = fresh_other
-    else:
-        kept_other = [(k, v) for k, v in other_items if normalize_ts(v.get("last_updated")) >= hard_cutoff]
-        if len(kept_other) < min_total:
-            kept_other = other_items[:min_total]
+    if len(other_kept) < min_total:
+        other_moored_all.sort(key=lambda kv: normalize_ts(kv[1].get("last_updated")), reverse=True)
+        existing_keys = {k for k, _ in other_kept}
+        for k, v in other_moored_all:
+            if k in existing_keys:
+                continue
+            if normalize_ts(v.get("last_updated")) < hard_cutoff and len(other_kept) >= min_total:
+                break
+            other_kept.append((k, v))
+            existing_keys.add(k)
+            if len(other_kept) >= min_total:
+                break
 
-    pruned_gl = len(gl_items) - len(kept_gl)
-    pruned_other = len(other_items) - len(kept_other)
-    if logger and (pruned_gl > 0 or pruned_other > 0):
+    gl_kept.sort(key=lambda kv: normalize_ts(kv[1].get("last_updated")), reverse=True)
+    other_kept.sort(key=lambda kv: normalize_ts(kv[1].get("last_updated")), reverse=True)
+
+    if logger and (len(fleet) != len(gl_kept) + len(other_kept) or dropped_underway > 0):
         logger.info(
-            "Pruned stale vessels (GL: -%d kept=%d/%dh, Global: -%d kept=%d/%dh).",
-            pruned_gl, len(kept_gl), gl_max_age_hours, pruned_other, len(kept_other), max_age_hours,
+            "Pruned stale vessels (dropped_underway>%dm=%d, kept_GL=%d, kept_Global=%d, moored_cutoff=%dh/%dh).",
+            underway_max_age_minutes, dropped_underway, len(gl_kept), len(other_kept), gl_max_age_hours, max_age_hours,
         )
 
     rebuilt = {}
-    for k, v in kept_gl:
+    for k, v in gl_kept:
         rebuilt[k] = v
-    for k, v in kept_other:
+    for k, v in other_kept:
         rebuilt[k] = v
     return rebuilt
 
@@ -554,17 +692,20 @@ def process_ais_payload(data, vessels_db, update_batch=None):
 
     now_ts = time.time()
     time_utc_str = meta.get("time_utc", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
-    msg_body = data.get("Message", {})
-    pos = msg_body.get(msg_type, {}) if isinstance(msg_body, dict) and msg_type in (
+    parsed_packet_ts = normalize_ts(time_utc_str)
+    packet_ts = parsed_packet_ts if (now_ts - 86400 <= parsed_packet_ts <= now_ts + 300) else now_ts
+    is_pos_report = msg_type in (
         "PositionReport", "StandardClassBPositionReport", "ExtendedClassBPositionReport"
-    ) else {}
+    )
+    msg_body = data.get("Message", {})
+    pos = msg_body.get(msg_type, {}) if isinstance(msg_body, dict) and is_pos_report else {}
 
     raw_lat = pos.get("Latitude") if pos.get("Latitude") is not None else meta.get("latitude")
     raw_lon = pos.get("Longitude") if pos.get("Longitude") is not None else meta.get("longitude")
     has_valid_coords = is_valid_coord(raw_lat, raw_lon)
 
     if mmsi not in vessels_db:
-        if not has_valid_coords:
+        if not has_valid_coords or not is_pos_report:
             return None
         cur_lat = round(float(raw_lat), 5)
         cur_lon = round(float(raw_lon), 5)
@@ -593,23 +734,31 @@ def process_ais_payload(data, vessels_db, update_batch=None):
             "direction": "En Route",
             "track": [[cur_lat, cur_lon]],
             "time_utc": time_utc_str,
-            "last_updated": now_ts,
+            "last_updated": packet_ts,
         }
         if lake_name:
             rec["lake"] = lake_name
         vessels_db[mmsi] = rec
 
     v = vessels_db[mmsi]
-    v["last_updated"] = now_ts
-    v["time_utc"] = time_utc_str
-    v["ais_status"] = "LIVE"
+    # Only refresh position timestamp when an authentic position packet with valid coordinates arrives
+    if is_pos_report and has_valid_coords:
+        if packet_ts < normalize_ts(v.get("last_updated")):
+            return None
+        v["last_updated"] = packet_ts
+        v["time_utc"] = time_utc_str
+        v["ais_status"] = "LIVE"
 
     if meta.get("ShipName"):
         name = meta["ShipName"].strip().lstrip("@")
         if name:
             v["name"] = name
+    if isinstance(meta.get("source"), str) and meta["source"].strip():
+        v["source"] = meta["source"].strip()
+    if isinstance(meta.get("station"), str) and meta["station"].strip():
+        v["station"] = meta["station"].strip()
 
-    if msg_type in ("PositionReport", "StandardClassBPositionReport", "ExtendedClassBPositionReport"):
+    if is_pos_report:
         if has_valid_coords:
             new_lat = round(float(raw_lat), 5)
             new_lon = round(float(raw_lon), 5)
@@ -632,11 +781,17 @@ def process_ais_payload(data, vessels_db, update_batch=None):
                         v["track"] = v["track"][-30:]
 
         if "Sog" in pos and pos["Sog"] is not None:
-            v["sog"] = round(float(pos["Sog"]), 1)
+            sog_val = float(pos["Sog"])
+            if 0.0 <= sog_val < 102.0:  # 102.3 is AIS "not available" sentinel
+                v["sog"] = round(sog_val, 1)
         if "Cog" in pos and pos["Cog"] is not None:
-            v["cog"] = round(float(pos["Cog"]), 1)
+            cog_val = float(pos["Cog"])
+            if 0.0 <= cog_val < 360.0:  # 360.0 is AIS "not available" sentinel
+                v["cog"] = round(cog_val, 1)
         if "TrueHeading" in pos and pos["TrueHeading"] not in (None, 511):
-            v["heading"] = round(float(pos["TrueHeading"]), 1)
+            hdg_val = float(pos["TrueHeading"])
+            if 0.0 <= hdg_val < 360.0:
+                v["heading"] = round(hdg_val, 1)
         else:
             v["heading"] = v.get("cog", 0.0)
 
@@ -685,6 +840,10 @@ def process_ais_payload(data, vessels_db, update_batch=None):
             v["dim_b"] = dim.get("B", 35)
             v["dim_c"] = dim.get("C", 12)
             v["dim_d"] = dim.get("D", 12)
+            for src_key, dst_key in (("A", "to_bow"), ("B", "to_stern"), ("C", "to_port"), ("D", "to_starboard")):
+                val = dim.get(src_key)
+                if isinstance(val, (int, float)) and val >= 0:
+                    v[dst_key] = int(round(val))
             l = v["dim_a"] + v["dim_b"]
             w = v["dim_c"] + v["dim_d"]
             if l > 0:
@@ -710,6 +869,234 @@ def process_ais_payload(data, vessels_db, update_batch=None):
     if update_batch is not None:
         update_batch[mmsi] = v
 
+    return mmsi
+
+
+def process_openwaters_event(ev, vessels_db, update_batch=None):
+    """Parse one Open Waters AIS /v1/stream event frame and update vessels_db."""
+    if not isinstance(ev, dict) or ev.get("type") != "event":
+        return None
+    msg_type = ev.get("msg_type")
+    if msg_type not in OPENWATERS_VESSEL_MSG_TYPES:
+        return None
+
+    mmsi_raw = ev.get("mmsi")
+    try:
+        mmsi = int(mmsi_raw)
+    except (ValueError, TypeError):
+        return None
+    if mmsi < 100000000:
+        # Skip 7-digit base stations and non-vessel AtoNs
+        return None
+
+    body = ev.get("message") if isinstance(ev.get("message"), dict) else {}
+    adapted = {
+        "MessageType": msg_type,
+        "MetaData": {
+            "MMSI": mmsi,
+            "time_utc": ev.get("time") or "",
+            "latitude": ev.get("lat"),
+            "longitude": ev.get("lon"),
+            "ShipName": body.get("Name") or body.get("ShipName") or "",
+            "source": ev.get("source") or "",
+            "station": ev.get("station") or "",
+        },
+        "Message": {msg_type: body},
+    }
+    return process_ais_payload(adapted, vessels_db, update_batch=update_batch)
+
+
+def process_openwaters_feature(feature, vessels_db, update_batch=None):
+    """Parse one GeoJSON Feature from Open Waters GET /v1/vessels and update vessels_db."""
+    if not isinstance(feature, dict):
+        return None
+    props = feature.get("properties")
+    geom = feature.get("geometry")
+    if not isinstance(props, dict) or not isinstance(geom, dict):
+        return None
+    if props.get("kind") and props.get("kind") != "vessel":
+        return None
+
+    mmsi_raw = props.get("mmsi") or feature.get("id")
+    try:
+        mmsi = int(mmsi_raw)
+    except (ValueError, TypeError):
+        return None
+    if mmsi < 100000000:
+        return None
+
+    coords = geom.get("coordinates")
+    if not isinstance(coords, (list, tuple)) or len(coords) < 2:
+        return None
+    raw_lon, raw_lat = coords[0], coords[1]
+    if not is_valid_coord(raw_lat, raw_lon):
+        return None
+
+    now_ts = time.time()
+    seen_str = props.get("seen") or ""
+    parsed_ts = normalize_ts(seen_str)
+    if parsed_ts <= 0.0 or parsed_ts > now_ts + 300:
+        return None
+
+    cur_lat = round(float(raw_lat), 5)
+    cur_lon = round(float(raw_lon), 5)
+    existing = vessels_db.get(mmsi)
+    if existing and parsed_ts < normalize_ts(existing.get("last_updated")):
+        return None
+
+    strait_name, lake_name = detect_strait_or_lake(cur_lat, cur_lon)
+    if existing is None:
+        v = {
+            "mmsi": mmsi,
+            "name": f"VESSEL-{mmsi}",
+            "imo": 0,
+            "flag": get_country_from_mmsi(mmsi),
+            "type": "Cargo Ship",
+            "cargo": "Commercial Cargo",
+            "lat": cur_lat,
+            "lon": cur_lon,
+            "sog": 0.0,
+            "cog": 0.0,
+            "heading": 0.0,
+            "draft": 8.0,
+            "length": 180,
+            "width": 28,
+            "last_port": "EN ROUTE",
+            "eta": "--:--",
+            "ais_status": "LIVE",
+            "nav_status": "Moored / At anchor",
+            "score": 85,
+            "strait": strait_name,
+            "direction": "En Route",
+            "track": [[cur_lat, cur_lon]],
+            "time_utc": seen_str,
+            "last_updated": parsed_ts,
+        }
+        vessels_db[mmsi] = v
+    else:
+        v = existing
+        v["lat"] = cur_lat
+        v["lon"] = cur_lon
+        v["strait"] = strait_name
+        v["time_utc"] = seen_str
+        v["last_updated"] = parsed_ts
+        v["ais_status"] = "LIVE"
+        if not v.get("track"):
+            v["track"] = [[cur_lat, cur_lon]]
+        else:
+            last_pt = v["track"][-1]
+            if abs(last_pt[0] - cur_lat) > 0.0005 or abs(last_pt[1] - cur_lon) > 0.0005:
+                v["track"].append([cur_lat, cur_lon])
+                if len(v["track"]) > 30:
+                    v["track"] = v["track"][-30:]
+
+    if lake_name:
+        v["lake"] = lake_name
+    else:
+        v.pop("lake", None)
+
+    raw_name = props.get("name")
+    if isinstance(raw_name, str):
+        clean_name = raw_name.strip().lstrip("@")
+        if clean_name:
+            v["name"] = clean_name
+    if props.get("imo"):
+        try:
+            v["imo"] = int(props["imo"])
+        except (ValueError, TypeError):
+            pass
+    if isinstance(props.get("callsign"), str) and props["callsign"].strip():
+        v["call_sign"] = props["callsign"].strip()
+    raw_flag = props.get("flag")
+    if isinstance(raw_flag, str):
+        code = raw_flag.strip().upper()
+        if len(code) == 2 and code.isalpha():
+            v["flag_code"] = code
+            v["flag"] = resolve_flag_name(code, fallback=v.get("flag") or get_country_from_mmsi(mmsi))
+    if isinstance(props.get("source"), str) and props["source"].strip():
+        v["source"] = props["source"].strip()
+    if isinstance(props.get("station"), str) and props["station"].strip():
+        v["station"] = props["station"].strip()
+    for key in ("to_bow", "to_stern", "to_port", "to_starboard"):
+        raw_dim = props.get(key)
+        if raw_dim is not None:
+            try:
+                dim_val = int(round(float(raw_dim)))
+                if 0 <= dim_val <= 600:
+                    v[key] = dim_val
+            except (ValueError, TypeError):
+                pass
+    if props.get("type"):
+        v["type"] = map_ship_type(props["type"])
+        v["cargo_type_code"] = props["type"]
+    if props.get("length"):
+        try:
+            length_val = int(round(float(props["length"])))
+            if length_val > 0:
+                v["length"] = length_val
+        except (ValueError, TypeError):
+            pass
+    if props.get("beam"):
+        try:
+            beam_val = int(round(float(props["beam"])))
+            if beam_val > 0:
+                v["width"] = beam_val
+        except (ValueError, TypeError):
+            pass
+    if props.get("draught"):
+        try:
+            draft_val = float(props["draught"])
+            if 0.0 < draft_val < 30.0:
+                v["draft"] = round(draft_val, 1)
+        except (ValueError, TypeError):
+            pass
+    if isinstance(props.get("destination"), str) and props["destination"].strip():
+        v["destination"] = props["destination"].strip()
+    if isinstance(props.get("eta"), str) and props["eta"].strip():
+        v["eta"] = props["eta"].strip()
+
+    sog_raw = props.get("sog")
+    if sog_raw is not None:
+        try:
+            sog_val = float(sog_raw)
+            if 0.0 <= sog_val < 102.0:
+                v["sog"] = round(sog_val, 1)
+        except (ValueError, TypeError):
+            pass
+    cog_raw = props.get("cog")
+    if cog_raw is not None:
+        try:
+            cog_val = float(cog_raw)
+            if 0.0 <= cog_val < 360.0:
+                v["cog"] = round(cog_val, 1)
+        except (ValueError, TypeError):
+            pass
+    hdg_raw = props.get("heading")
+    if hdg_raw is not None and hdg_raw != 511:
+        try:
+            hdg_val = float(hdg_raw)
+            if 0.0 <= hdg_val < 360.0:
+                v["heading"] = round(hdg_val, 1)
+        except (ValueError, TypeError):
+            pass
+    else:
+        v["heading"] = v.get("cog", 0.0)
+
+    nav_code = props.get("nav_status")
+    if nav_code is not None:
+        v["nav_status_code"] = nav_code
+        v["nav_status"] = NAV_STATUS_MAP.get(
+            nav_code,
+            "Underway" if v.get("sog", 0) >= 0.5 else "Moored",
+        )
+    elif v.get("sog", 0) < 0.6:
+        v["nav_status"] = "Moored / At anchor"
+    else:
+        v["nav_status"] = "Underway using engine"
+
+    apply_gl_spec_enrichment(v, mmsi)
+    if update_batch is not None:
+        update_batch[mmsi] = v
     return mmsi
 
 

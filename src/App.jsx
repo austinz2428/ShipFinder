@@ -1,11 +1,34 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { aisClient } from './services/aisClient';
 import TopBar from './components/hud/TopBar';
 import LiveFleetSidebar from './components/hud/LiveFleetSidebar';
-import VesselDetailDrawer from './components/hud/VesselDetailDrawer';
 import TopographicalView from './components/viewport/TopographicalView';
 import GlobalMapView from './components/viewport/GlobalMapView';
 import { getVesselTimestampMs, isGreatLakesVessel, pickBestInitialVessel } from './utils/vesselFilters';
+import { fetchVesselTrack24h } from './utils/vesselTracks';
+
+const SAVED_FLEET_KEY = 'shipfinder_saved_fleet';
+const DARK_MODE_KEY = 'shipfinder_dark_mode';
+
+function loadDarkMode() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(DARK_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadSavedFleet() {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SAVED_FLEET_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((v) => v && v.mmsi) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function App() {
   const userSelectedRef = useRef(false);
@@ -14,13 +37,82 @@ export default function App() {
   const [vessels, setVessels] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [selectedVessel, setSelectedVessel] = useState(null);
-  const [showDrawer, setShowDrawer] = useState(() => typeof window !== 'undefined' ? window.innerWidth >= 768 : true);
+  const [sidebarMode, setSidebarMode] = useState('list'); // 'list' | 'details'
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== 'undefined' ? window.innerWidth < 768 : false);
+  const [trackState, setTrackState] = useState({ status: 'idle', data: null });
   const [latency, setLatency] = useState(82);
   const [searchQuery, setSearchQuery] = useState('');
   const [feedMode, setFeedMode] = useState('CONNECTING');
   const [relayUrl, setRelayUrl] = useState(null);
   const [lastSyncTime, setLastSyncTime] = useState(null);
+  const [savedFleet, setSavedFleet] = useState(() => loadSavedFleet());
+  const [darkMode, setDarkMode] = useState(() => loadDarkMode());
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DARK_MODE_KEY, darkMode ? '1' : '0');
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', darkMode);
+    }
+    setLayers((prev) => (prev.aisDark === darkMode ? prev : { ...prev, aisDark: darkMode }));
+  }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SAVED_FLEET_KEY, JSON.stringify(savedFleet));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedFleet]);
+
+  const savedMmsis = useMemo(
+    () => new Set(savedFleet.map((v) => String(v.mmsi))),
+    [savedFleet]
+  );
+
+  const handleToggleSaveVessel = (vessel) => {
+    if (!vessel || !vessel.mmsi) return;
+    const key = String(vessel.mmsi);
+    setSavedFleet((prev) => {
+      if (prev.some((v) => String(v.mmsi) === key)) {
+        return prev.filter((v) => String(v.mmsi) !== key);
+      }
+      const snapshot = {
+        mmsi: vessel.mmsi,
+        imo: vessel.imo,
+        name: vessel.name,
+        type: vessel.type,
+        flag: vessel.flag,
+        flag_code: vessel.flag_code,
+        lat: vessel.lat,
+        lon: vessel.lon,
+        sog: vessel.sog,
+        cog: vessel.cog,
+        heading: vessel.heading,
+        length: vessel.length,
+        width: vessel.width,
+        draft: vessel.draft,
+        destination: vessel.destination,
+        eta: vessel.eta,
+        lake: vessel.lake,
+        strait: vessel.strait,
+        nav_status: vessel.nav_status,
+        time_utc: vessel.time_utc,
+        last_updated: vessel.last_updated,
+        is_great_lakes: vessel.is_great_lakes,
+        source: vessel.source,
+        station: vessel.station,
+        to_bow: vessel.to_bow,
+        to_stern: vessel.to_stern,
+        to_port: vessel.to_port,
+        to_starboard: vessel.to_starboard,
+      };
+      return [snapshot, ...prev];
+    });
+  };
 
   const [layers, setLayers] = useState({
     tracks: true,
@@ -93,28 +185,73 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  const handleSelectVessel = (vessel, openDrawer = false) => {
+  // Fetch real 24h voyage track from Open Waters once per selected vessel (shared by left pane + map + mini-GPS)
+  useEffect(() => {
+    const mmsi = selectedVessel?.mmsi;
+    if (!mmsi) {
+      setTrackState({ status: 'idle', data: null });
+      return;
+    }
+    const controller = new AbortController();
+    setTrackState({ status: 'loading', data: null });
+    fetchVesselTrack24h(mmsi, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setTrackState({ status: res ? 'ready' : 'none', data: res });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setTrackState({ status: 'error', data: null });
+        }
+      });
+    return () => controller.abort();
+  }, [selectedVessel?.mmsi]);
+
+  const selectedTrackSegments = trackState.status === 'ready' ? trackState.data?.segments || null : null;
+  const detailsOpenInSidebar = !sidebarCollapsed && sidebarMode === 'details' && Boolean(selectedVessel);
+
+  const handleSelectVessel = (vessel, openDetails = true) => {
     userSelectedRef.current = true;
     if (currentView !== 'map') {
       setCurrentView('map');
     }
     // Tag with focus timestamp so map flyTo re-triggers even for the same vessel
-    setSelectedVessel(prev => ({
+    setSelectedVessel(() => ({
       ...vessel,
       _focusTs: Date.now()
     }));
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    if (!isMobile || openDrawer) {
-      setShowDrawer(true);
-    }
-    if (isMobile) {
+    if (openDetails) {
+      setSidebarMode('details');
+      setSidebarCollapsed(false);
+    } else if (isMobile) {
       setSidebarCollapsed(true);
+    } else {
+      setSidebarMode('details');
+      setSidebarCollapsed(false);
     }
+  };
+
+  const handleCenterMapOnVessel = (vessel) => {
+    if (!vessel) return;
+    if (currentView !== 'map') {
+      setCurrentView('map');
+    }
+    setSelectedVessel(() => ({
+      ...vessel,
+      _focusTs: Date.now()
+    }));
+  };
+
+  const handleOpenDetails = () => {
+    setSidebarMode('details');
+    setSidebarCollapsed(false);
   };
 
   const handleSwitchToTopographical = () => {
     setCurrentView('topo');
-    setShowDrawer(false); // Close drawer so 3D fairway and Live Mini GPS screen are front & center
+    setSidebarCollapsed(true); // Collapse unified left pane so 3D fairway and Live Mini GPS screen are front & center
   };
 
   return (
@@ -127,7 +264,9 @@ export default function App() {
         onToggleView={(view) => {
           setCurrentView(view);
           if (view === 'topo') {
-            setShowDrawer(false);
+            setSidebarCollapsed(true);
+          } else if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+            setSidebarCollapsed(false);
           }
         }}
         selectedVessel={selectedVessel}
@@ -140,71 +279,90 @@ export default function App() {
         feedMode={feedMode}
         relayUrl={relayUrl}
         lastSyncTime={lastSyncTime}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((prev) => !prev)}
       />
 
       {/* 2. Main Fullscreen Workspace Layout */}
       <div className="flex-1 min-h-0 flex flex-row overflow-hidden relative">
-        {/* Real Live Fleet Directory Sidebar */}
+        {/* Unified Left Pane: Fleet Directory ↔ Ship Details */}
         <LiveFleetSidebar
           vessels={vessels}
           selectedVessel={selectedVessel}
           onSelectVessel={(v) => handleSelectVessel(v, true)}
           isCollapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+          onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+          savedFleet={savedFleet}
+          savedMmsis={savedMmsis}
+          onToggleSaveVessel={handleToggleSaveVessel}
+          sidebarMode={sidebarMode}
+          onBackToList={() => setSidebarMode('list')}
+          onSwitchToTopographical={handleSwitchToTopographical}
+          onCenterMap={handleCenterMapOnVessel}
+          alerts={alerts}
+          trackState={trackState}
         />
 
-        {/* Mobile Backdrop when Sidebar Open */}
+        {/* Mobile Backdrop when Unified Left Pane Open */}
         {!sidebarCollapsed && (
           <div
-            className="sm:hidden fixed inset-0 bg-black/60 z-35 backdrop-blur-xs"
+            className="sm:hidden fixed inset-0 bg-black/60 z-[65] backdrop-blur-sm"
             onClick={() => setSidebarCollapsed(true)}
           />
         )}
 
-        {/* Center: Full-Height Viewport */}
+        {/* Full-Width Map / 3D Viewport */}
         <main className="flex-1 h-full min-h-0 relative overflow-hidden">
           {currentView === 'map' ? (
             <GlobalMapView
               vessels={vessels}
               selectedVessel={selectedVessel}
+              selectedTrackSegments={selectedTrackSegments}
               onSelectVessel={(v) => handleSelectVessel(v, false)}
               onSwitchToTopographical={handleSwitchToTopographical}
-              onOpenDrawer={() => setShowDrawer(true)}
-              drawerOpen={showDrawer && Boolean(selectedVessel)}
+              onOpenDrawer={handleOpenDetails}
+              drawerOpen={detailsOpenInSidebar}
               layers={layers}
               alerts={alerts}
+              isSavedVessel={selectedVessel ? savedMmsis.has(String(selectedVessel.mmsi)) : false}
+              onToggleSaveVessel={handleToggleSaveVessel}
             />
           ) : (
             <TopographicalView
               vessel={selectedVessel}
               allVessels={vessels}
-              onReturnToGlobe={() => setCurrentView('map')}
-              onToggleDrawer={() => setShowDrawer(prev => !prev)}
-              showDrawer={showDrawer}
+              trackSegments={selectedTrackSegments}
+              onReturnToGlobe={() => {
+                setCurrentView('map');
+                if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+                  setSidebarCollapsed(false);
+                }
+              }}
+              onToggleDrawer={() => {
+                if (detailsOpenInSidebar) {
+                  setSidebarCollapsed(true);
+                } else {
+                  setSidebarMode('details');
+                  setSidebarCollapsed(false);
+                }
+              }}
+              showDrawer={detailsOpenInSidebar}
               layers={layers}
             />
           )}
 
-          {/* Mobile Floating Fleet Button (shifts up above bottom card when a ship is selected) */}
-          {sidebarCollapsed && currentView === 'map' && !showDrawer && (
+          {/* Mobile Floating Fleet Button (shifts cleanly above bottom card & respects safe area) */}
+          {sidebarCollapsed && currentView === 'map' && (
             <button
-              onClick={() => setSidebarCollapsed(false)}
-              className={`sm:hidden absolute ${selectedVessel ? 'bottom-[118px]' : 'bottom-3'} left-3 z-25 bg-[#111317]/95 text-white border border-gray-700 px-3.5 py-1.5 rounded-full shadow-xl text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition-all`}
+              onClick={() => {
+                setSidebarMode('list');
+                setSidebarCollapsed(false);
+              }}
+              className={`sm:hidden fixed ${selectedVessel ? 'bottom-[calc(126px+env(safe-area-inset-bottom))]' : 'bottom-[max(1rem,env(safe-area-inset-bottom))]'} left-2.5 z-[25] bg-[#111317]/95 text-white border border-gray-700 px-3.5 py-2 rounded-full shadow-xl text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition-all touch-manipulation`}
             >
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>FLEET ({vessels.length.toLocaleString()})</span>
+              <span>Fleet ({vessels.length.toLocaleString()})</span>
             </button>
-          )}
-
-          {/* Right Side / Bottom Sheet: Real Vessel Details Drawer */}
-          {showDrawer && selectedVessel && (
-            <VesselDetailDrawer
-              vessel={selectedVessel}
-              onClose={() => setShowDrawer(false)}
-              onSwitchToTopographical={handleSwitchToTopographical}
-              onCenterMap={handleSelectVessel}
-              alerts={alerts}
-            />
           )}
         </main>
       </div>

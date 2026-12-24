@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Search, Bell, Mountain, Map as MapIcon, X, AlertTriangle, AlertCircle, Info, Radio } from 'lucide-react';
+import { Search, Bell, Mountain, Map as MapIcon, X, Sun, Moon } from 'lucide-react';
 import { INITIAL_ALERTS } from '../../data/mockVessels';
 import CloudRelayModal from './CloudRelayModal';
 import { isGreatLakesVessel } from '../../utils/vesselFilters';
@@ -17,7 +17,9 @@ export default function TopBar({
   latency = 82,
   feedMode = 'CONNECTING',
   relayUrl = null,
-  lastSyncTime = null
+  lastSyncTime = null,
+  darkMode = false,
+  onToggleDarkMode
 }) {
   const [utcTime, setUtcTime] = useState('');
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
@@ -160,7 +162,7 @@ export default function TopBar({
   }, [searchQuery, allVessels]);
 
   return (
-    <header className="h-10 bg-[#e9eaec] border-b border-tactical-border flex items-center justify-between px-2 sm:px-3 text-tactical-text text-xs font-mono select-none z-40 gap-1.5 sm:gap-4 relative">
+    <header className="min-h-[44px] sm:h-10 pt-[env(safe-area-inset-top)] bg-[#e9eaec] border-b border-tactical-border flex items-center justify-between px-2 sm:px-3 text-tactical-text text-xs font-mono select-none z-[60] gap-1.5 sm:gap-4 relative shrink-0">
       {/* Left: Tactical Breadcrumbs / Title */}
       <div className="flex items-center gap-2 shrink-0">
         {/* Mobile Brand */}
@@ -177,7 +179,7 @@ export default function TopBar({
           <span className="font-semibold text-tactical-text">{selectedVessel?.name || 'SAM LAUD'}</span>
           {selectedVessel?.sog !== undefined && (
             <span className="ml-1 text-[10px] text-tactical-orange font-bold font-mono">
-              ({selectedVessel.sog} KN)
+              ({selectedVessel.sog} kn)
             </span>
           )}
         </div>
@@ -194,8 +196,8 @@ export default function TopBar({
           }`}
         >
           <MapIcon className="w-3 h-3" />
-          <span className="hidden sm:inline">LIVE MAP</span>
-          <span className="sm:hidden font-bold">MAP</span>
+          <span className="hidden sm:inline">Live Map</span>
+          <span className="sm:hidden font-bold">Map</span>
         </button>
         <button
           onClick={() => onToggleView('topo')}
@@ -206,7 +208,7 @@ export default function TopBar({
           }`}
         >
           <Mountain className="w-3 h-3" />
-          <span className="hidden sm:inline">3D VIEW</span>
+          <span className="hidden sm:inline">3D View</span>
           <span className="sm:hidden font-bold">3D</span>
         </button>
       </div>
@@ -247,17 +249,17 @@ export default function TopBar({
           />
           <span className="hidden sm:inline">
             {feedMode === 'LIVE_RELAY'
-              ? 'LIVE'
+              ? 'Live'
               : feedMode === 'CONNECTING'
-              ? 'CONNECTING...'
-              : 'SAVED FEED'}
+              ? 'Connecting...'
+              : 'Saved Feed'}
           </span>
-          <span className="sm:hidden">
+          <span className="hidden min-[430px]:inline sm:hidden">
             {feedMode === 'LIVE_RELAY'
-              ? 'LIVE'
+              ? 'Live'
               : feedMode === 'CONNECTING'
-              ? 'CONNECTING'
-              : 'SAVED'}
+              ? 'Sync'
+              : 'Saved'}
           </span>
         </button>
 
@@ -267,7 +269,7 @@ export default function TopBar({
             <Search className="w-3 h-3 text-tactical-dim mr-1.5 shrink-0" />
             <input
               type="text"
-              placeholder="SEARCH..."
+              placeholder="Search..."
               value={searchQuery}
               onChange={(e) => {
                 onSearchChange(e.target.value);
@@ -293,8 +295,8 @@ export default function TopBar({
           {showSearchDropdown && filteredVessels.length > 0 && (
             <div className="absolute right-0 top-full mt-1 w-72 bg-white border border-tactical-border shadow-xl rounded z-50 max-h-72 overflow-y-auto">
               <div className="px-3 py-1.5 bg-[#f4f5f7] border-b border-tactical-border text-[10px] text-tactical-dim font-bold flex justify-between">
-                <span>FOUND {filteredVessels.length.toLocaleString()} VESSELS</span>
-                <span>SHOWING {Math.min(25, filteredVessels.length)}</span>
+                <span>Found {filteredVessels.length.toLocaleString()} vessels</span>
+                <span>Showing {Math.min(25, filteredVessels.length)}</span>
               </div>
               {filteredVessels.slice(0, 25).map(v => (
                 <div
@@ -312,7 +314,7 @@ export default function TopBar({
                 >
                   <div className="flex justify-between items-center">
                     <span className="font-semibold text-xs text-tactical-text truncate max-w-[170px]">{v.name}</span>
-                    <span className="text-[10px] text-tactical-orange font-mono font-bold">{v.sog} KN</span>
+                    <span className="text-[10px] text-tactical-orange font-mono font-bold">{v.sog} kn</span>
                   </div>
                   <div className="text-[10px] text-tactical-muted flex justify-between">
                     <span>{v.type}</span>
@@ -327,12 +329,24 @@ export default function TopBar({
         {/* Mobile Search Button */}
         <button
           onClick={() => setShowMobileSearch(true)}
-          className="sm:hidden flex items-center gap-1 bg-[#dbdee3] border border-tactical-borderDark/50 rounded px-2 py-0.5 text-[10px] font-bold text-tactical-text active:bg-gray-300 touch-manipulation"
+          aria-label="Search vessels"
+          className="sm:hidden flex items-center justify-center bg-[#dbdee3] border border-tactical-borderDark/50 rounded p-1.5 text-tactical-text active:bg-gray-300 touch-manipulation shrink-0"
           title="Search Vessels"
         >
-          <Search className="w-3 h-3 text-tactical-dim shrink-0" />
-          <span>SEARCH</span>
+          <Search className="w-3.5 h-3.5 text-tactical-dim shrink-0" />
         </button>
+
+        {/* Dark Mode Toggle */}
+        {onToggleDarkMode && (
+          <button
+            onClick={onToggleDarkMode}
+            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="flex items-center justify-center p-1.5 sm:p-1 rounded border border-tactical-borderDark/50 bg-[#dbdee3] hover:bg-gray-300 text-tactical-text transition-colors cursor-pointer shrink-0 touch-manipulation"
+          >
+            {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-700" />}
+          </button>
+        )}
 
         {/* Interactive Alert Button & Dropdown */}
         <div className="relative" ref={alertsDropdownRef}>
@@ -348,7 +362,7 @@ export default function TopBar({
             title="Toggle Live Maritime Alerts Feed"
           >
             <Bell className="w-3 h-3 mr-0.5 sm:mr-1 fill-white shrink-0" />
-            <span className="hidden sm:inline">ALERTS</span>
+            <span className="hidden sm:inline">Alerts</span>
             <span className="ml-1 bg-black/25 px-1 py-0.2 rounded text-[9px] font-mono">
               {displayAlerts.length}
             </span>
@@ -369,13 +383,13 @@ export default function TopBar({
               <div className="bg-[#1e232d] text-white px-3 py-2 flex items-center justify-between border-b border-gray-700">
                 <div className="flex items-center gap-2">
                   <span className={`w-2 h-2 rounded-full ${displayAlerts.length > 0 ? 'bg-red-500 animate-ping' : 'bg-emerald-400'}`} />
-                  <span className="font-bold text-[11px] tracking-wider uppercase">
-                    MARITIME SAFETY ALERTS
+                  <span className="font-bold text-[11px] tracking-wide">
+                    Maritime Safety Alerts
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] text-gray-400">
-                    {displayAlerts.length} ACTIVE
+                    {displayAlerts.length} active
                   </span>
                   <button
                     onClick={() => setShowAlertsDropdown(false)}
@@ -394,9 +408,9 @@ export default function TopBar({
                     <div className="w-7 h-7 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-600 font-bold text-xs">
                       ✓
                     </div>
-                    <span className="font-bold text-xs text-gray-800">ALL FAIRWAYS CLEAR</span>
+                    <span className="font-bold text-xs text-gray-800">All fairways clear</span>
                     <span className="text-[10px] text-gray-500 max-w-[240px] leading-relaxed">
-                      Zero critical navigational anomalies detected. All 25,000 vessels operating within safety standards.
+                      Zero critical navigational anomalies detected across {allVessels.length.toLocaleString()} tracked vessels.
                     </span>
                   </div>
                 ) : (
@@ -427,7 +441,7 @@ export default function TopBar({
                       >
                         <div className="flex items-center justify-between">
                           <span
-                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider ${
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded tracking-wide ${
                               isCrit
                                 ? 'bg-red-100 text-red-700 border border-red-300'
                                 : isWarn
@@ -454,7 +468,7 @@ export default function TopBar({
                             )}
                           </div>
                           <span className="text-[10px] text-tactical-orange hover:underline font-bold shrink-0">
-                            LOCATE ON MAP →
+                            Locate on map →
                           </span>
                         </div>
 
@@ -541,8 +555,8 @@ export default function TopBar({
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <span className="text-[11px] text-tactical-orange font-mono font-bold">{v.sog} KN</span>
-                    <div className="text-[9px] text-tactical-orange font-semibold">LOCATE ➔</div>
+                    <span className="text-[11px] text-tactical-orange font-mono font-bold">{v.sog} kn</span>
+                    <div className="text-[9px] text-tactical-orange font-semibold">Locate ➔</div>
                   </div>
                 </div>
               ))

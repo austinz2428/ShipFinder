@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-ShipFinder // Scheduled AISStream Ingest Script
-Runs in GitHub Actions (every 15 mins) or locally.
-Connects securely to AISStream for 35-45 seconds, grabs live positions,
-merges with existing fleet, and generates static public/vessels.json.
+ShipFinder // Scheduled Open Waters AIS Ingest Script
+Runs in GitHub Actions or locally.
+Fetches live Great Lakes + global corridor vessels from Open Waters AIS
+(with polite rate-limit pacing and optional Cloud Relay fallback),
+merges with existing fleet, and writes static public/vessels.json.
 """
 
 import asyncio
@@ -20,35 +21,36 @@ if ROOT_DIR not in sys.path:
 
 from maritime_shared import (  # noqa: E402
     DEFAULT_PAGES_SEED_URL,
-    GLOBAL_FALLBACK_BOXES,
-    SUBSCRIPTION_BOXES,
+    OPENWATERS_GLOBAL_BOXES,
+    OPENWATERS_GL_BOXES,
+    OPENWATERS_REST_URL,
+    OPENWATERS_USER_AGENT,
+    OPENWATERS_WS_URL,
     apply_gl_spec_enrichment,
     clean_track,
     detect_strait_or_lake,
     is_valid_coord,
     load_seed_snapshot,
     normalize_ts,
-    process_ais_payload,
+    process_openwaters_event,
+    process_openwaters_feature,
     prune_stale_vessels,
 )
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s: %(message)s")
 logger = logging.getLogger("AISUpdater")
 
-AISSTREAM_URL = "wss://stream.aisstream.io/v0/stream"
-DEFAULT_FALLBACK_KEY = "484c88f1a086340afa5fb60ee9e90163176b739c"
 DEFAULT_RELAY_URL = "https://shipfinder-relay.onrender.com"
-
-# Grab API key from GitHub Secret / Environment Variable
-API_KEY = os.environ.get("AISSTREAM_API_KEY", "").strip() or DEFAULT_FALLBACK_KEY
+OPENWATERS_TOKEN = os.environ.get("OPENWATERS_API_KEY", "").strip()
 RELAY_URL = os.environ.get("SHIPFINDER_RELAY_URL", DEFAULT_RELAY_URL).strip().rstrip("/")
 PAGES_SEED_URL = os.environ.get("SHIPFINDER_SEED_URL", DEFAULT_PAGES_SEED_URL).strip()
 
-# Duration to listen to AISStream WebSocket (in seconds)
-LISTEN_DURATION_SECONDS = int(os.environ.get("AIS_LISTEN_SECONDS", "120"))
-CONNECT_TIMEOUT_SECONDS = int(os.environ.get("AIS_CONNECT_TIMEOUT", "45"))
+# Duration for short Great Lakes WebSocket catch-up after REST snapshot (seconds)
+LISTEN_DURATION_SECONDS = int(os.environ.get("AIS_LISTEN_SECONDS", "25"))
+CONNECT_TIMEOUT_SECONDS = int(os.environ.get("AIS_CONNECT_TIMEOUT", "30"))
 MAX_VESSEL_AGE_HOURS = int(os.environ.get("AIS_MAX_AGE_HOURS", str(int(os.environ.get("AIS_MAX_AGE_DAYS", "2")) * 18)))
 GL_MAX_AGE_HOURS = int(os.environ.get("AIS_GL_MAX_AGE_HOURS", "24"))
+UNDERWAY_MAX_AGE_MINUTES = int(os.environ.get("AIS_UNDERWAY_MAX_AGE_MINUTES", "45"))
 
 OUTPUT_DIR = os.path.join(ROOT_DIR, "public")
 JSON_OUTPUT = os.path.join(OUTPUT_DIR, "vessels.json")
@@ -63,96 +65,78 @@ def load_existing_fleet():
     )
 
 
-async def _listen_ais_boxes(fleet, boxes, label="Global", duration=None, silent_abort_seconds=20):
-    """Connect to AISStream for a given box list and update fleet in place."""
+async def _fetch_openwaters_rest(session, fleet, boxes, label, delay_s=2.2):
+    updated_mmsi = set()
+    for s, w, n, e in boxes:
+        url = f"{OPENWATERS_REST_URL}?bbox={s},{w},{n},{e}"
+        try:
+            async with session.get(url) as resp:
+                if resp.status == 429:
+                    retry_after = float(resp.headers.get("Retry-After", "15") or 15)
+                    logger.warning("[%s] Open Waters HTTP 429 on bbox=%s,%s,%s,%s; waiting %.0fs.", label, s, w, n, e, min(retry_after, 30))
+                    await asyncio.sleep(min(retry_after, 30))
+                    continue
+                if resp.status != 200:
+                    logger.warning("[%s] Open Waters HTTP %d on bbox=%s,%s,%s,%s", label, resp.status, s, w, n, e)
+                    continue
+                payload = await resp.json()
+                for feat in payload.get("features") or ():
+                    mmsi = process_openwaters_feature(feat, fleet)
+                    if mmsi is not None:
+                        updated_mmsi.add(mmsi)
+        except Exception as err:
+            logger.warning("[%s] Open Waters REST error on bbox=%s,%s,%s,%s: %s", label, s, w, n, e, err)
+        await asyncio.sleep(delay_s)
+    logger.info("[%s] REST snapshot updated %d vessels.", label, len(updated_mmsi))
+    return updated_mmsi
+
+
+async def fetch_openwaters_ais(fleet):
+    """Fetch fresh Great Lakes + global shipping corridors via Open Waters AIS REST + brief GL WS listen."""
     import aiohttp
 
-    listen_secs = LISTEN_DURATION_SECONDS if duration is None else duration
-    logger.info("[%s] Connecting to AISStream: %s (ConnectTimeout: %ds, Listen: %ds)",
-                label, AISSTREAM_URL, CONNECT_TIMEOUT_SECONDS, listen_secs)
-    messages_received = 0
+    headers = {"User-Agent": OPENWATERS_USER_AGENT}
+    if OPENWATERS_TOKEN:
+        headers["Authorization"] = f"Bearer {OPENWATERS_TOKEN}"
+
     updated_mmsi = set()
-    max_attempts = 2
+    timeout = aiohttp.ClientTimeout(total=25, connect=12)
+    async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
+        updated_mmsi |= await _fetch_openwaters_rest(session, fleet, OPENWATERS_GL_BOXES, "GL-REST", delay_s=2.0)
+        updated_mmsi |= await _fetch_openwaters_rest(session, fleet, OPENWATERS_GLOBAL_BOXES, "Global-REST", delay_s=2.6)
 
-    timeout = aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_TIMEOUT_SECONDS)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        for attempt in range(1, max_attempts + 1):
+        listen_secs = min(40, max(0, LISTEN_DURATION_SECONDS))
+        if listen_secs > 0:
+            ws_events = 0
             try:
-                t0 = time.time()
-                async with session.ws_connect(AISSTREAM_URL, heartbeat=20.0, timeout=CONNECT_TIMEOUT_SECONDS) as ws:
-                    logger.info("[%s] Connected to AISStream in %.2fs (attempt %d/%d).",
-                                label, time.time() - t0, attempt, max_attempts)
-                    await ws.send_str(json.dumps({
-                        "APIKey": API_KEY,
-                        "BoundingBoxes": boxes,
-                    }))
-                    logger.info("[%s] Subscribed to %d bounding boxes. Listening for %ds...",
-                                label, len(boxes), listen_secs)
-
-                    start_time = time.time()
-                    while (time.time() - start_time) < listen_secs:
-                        if messages_received == 0 and (time.time() - start_time) >= silent_abort_seconds:
-                            logger.warning("[%s] No AIS packets after %ds; ending quiet wait.", label, silent_abort_seconds)
-                            break
+                async with session.ws_connect(OPENWATERS_WS_URL, heartbeat=20.0, timeout=CONNECT_TIMEOUT_SECONDS) as ws:
+                    await ws.send_str(json.dumps({"type": "subscribe", "bbox": OPENWATERS_GL_BOXES}))
+                    t0 = time.time()
+                    while (time.time() - t0) < listen_secs:
                         try:
-                            msg = await ws.receive(timeout=5.0)
+                            msg = await asyncio.wait_for(ws.receive(), timeout=5.0)
                         except asyncio.TimeoutError:
                             continue
-
-                        if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
-                            logger.warning("[%s] AISStream closed WebSocket (data=%s).", label, msg.data)
-                            break
-                        if msg.type == aiohttp.WSMsgType.ERROR:
-                            logger.warning("[%s] AISStream WebSocket error: %s", label, ws.exception())
-                            break
-                        if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                        if msg.type != aiohttp.WSMsgType.TEXT:
+                            if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                                break
                             continue
-
-                        raw_data = msg.data
-                        if isinstance(raw_data, bytes):
-                            raw_data = raw_data.decode("utf-8", errors="ignore")
-
                         try:
-                            data = json.loads(raw_data)
+                            data = json.loads(msg.data)
                         except Exception:
                             continue
-
-                        try:
-                            mmsi = process_ais_payload(data, fleet)
-                        except RuntimeError as err:
-                            logger.error("[%s] %s", label, err)
+                        if data.get("type") == "error":
+                            logger.warning("[GL-WS] Open Waters error: %s", data.get("error"))
                             break
-                        except Exception as err:
-                            logger.warning("[%s] Skipping malformed AIS payload: %s", label, err)
-                            continue
-
+                        mmsi = process_openwaters_event(data, fleet)
                         if mmsi is not None:
-                            messages_received += 1
+                            ws_events += 1
                             updated_mmsi.add(mmsi)
+                logger.info("[GL-WS] Live catch-up processed %d events.", ws_events)
+            except Exception as err:
+                logger.warning("[GL-WS] Open Waters WebSocket catch-up skipped: %s", err)
 
-                if messages_received > 0:
-                    break
-            except Exception as e:
-                logger.error("[%s] AISStream connection attempt %d/%d failed: %s", label, attempt, max_attempts, e)
-                if attempt < max_attempts:
-                    await asyncio.sleep(2.0)
-
-    logger.info("[%s] Finished AIS listen: %d messages (%d unique vessels).", label, messages_received, len(updated_mmsi))
-    return messages_received, updated_mmsi
-
-
-async def fetch_ais_stream(fleet):
-    """Listen on targeted shipping boxes, falling back to full global bounds if targeted boxes are silent."""
-    msgs, updated_mmsi = await _listen_ais_boxes(
-        fleet, SUBSCRIPTION_BOXES, "Global+GL", duration=LISTEN_DURATION_SECONDS, silent_abort_seconds=20
-    )
-    if msgs == 0:
-        fallback_secs = min(45, max(15, LISTEN_DURATION_SECONDS))
-        logger.warning("Targeted AIS boxes returned 0 messages; falling back to global stream for %ds.", fallback_secs)
-        msgs, updated_mmsi = await _listen_ais_boxes(
-            fleet, GLOBAL_FALLBACK_BOXES, "GlobalFallback", duration=fallback_secs, silent_abort_seconds=20
-        )
-    return msgs, len(updated_mmsi)
+    return len(updated_mmsi), len(updated_mmsi)
 
 
 async def sync_from_relay(fleet, wait_if_sleeping=True):
@@ -188,7 +172,7 @@ async def sync_from_relay(fleet, wait_if_sleeping=True):
                 if wait_if_sleeping:
                     logger.error("Cloud Relay %s did not respond to /health wake-up.", RELAY_URL)
                 else:
-                    logger.info("Cloud Relay appears asleep; skipping optional harvest since direct AISStream succeeded.")
+                    logger.info("Cloud Relay appears asleep; skipping optional harvest since Open Waters AIS succeeded.")
                 return 0
 
             uptime = float(health_data.get("uptime_seconds", 0) or 0)
@@ -268,6 +252,7 @@ def save_fleet(fleet):
         fleet,
         max_age_hours=MAX_VESSEL_AGE_HOURS,
         gl_max_age_hours=GL_MAX_AGE_HOURS,
+        underway_max_age_minutes=UNDERWAY_MAX_AGE_MINUTES,
         logger=logger,
     )
 
@@ -309,6 +294,9 @@ def save_fleet(fleet):
             vessel_obj["imo"] = v["imo"]
         if v.get("call_sign"):
             vessel_obj["call_sign"] = v["call_sign"]
+        for extra_key in ("flag_code", "source", "station", "to_bow", "to_stern", "to_port", "to_starboard"):
+            if v.get(extra_key) is not None and v.get(extra_key) != "":
+                vessel_obj[extra_key] = v[extra_key]
         cleaned_track = clean_track(v.get("track"))
         if cleaned_track:
             vessel_obj["track"] = cleaned_track
@@ -329,7 +317,7 @@ async def main():
     logger.info("Starting ShipFinder automated AIS update...")
     fleet = load_existing_fleet()
 
-    _, direct_updated = await fetch_ais_stream(fleet)
+    _, direct_updated = await fetch_openwaters_ais(fleet)
     fresh_cutoff = time.time() - (MAX_VESSEL_AGE_HOURS * 3600)
     recent_count = sum(1 for v in fleet.values() if normalize_ts(v.get("last_updated")) >= fresh_cutoff)
 
