@@ -621,6 +621,39 @@ function getCruiseBalconyTexture(decks = 5, cols = 12, baseHex = 0xf8fafc) {
   }, { repeatX: 2, repeatY: 1, srgb: true });
 }
 
+function getHelipadTexture() {
+  return makeCanvasTexture('naval_helipad', 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#363d47';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle non-skid grit speckle
+    for (let i = 0; i < 450; i++) {
+      const px = (i * 83) % w;
+      const py = (i * 47) % h;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)';
+      ctx.fillRect(px, py, 2, 2);
+    }
+
+    // Perimeter deck edge markings
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(18, 18, w - 36, h - 36);
+
+    // Yellow landing circle
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 74, 0, Math.PI * 2);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+
+    // Crisp white landing 'H'
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(w / 2 - 32, h / 2 - 44, 15, 88);
+    ctx.fillRect(w / 2 + 17, h / 2 - 44, 15, 88);
+    ctx.fillRect(w / 2 - 32, h / 2 - 8, 64, 16);
+  }, { srgb: true });
+}
+
 function getSailTexture(isDark = false) {
   return makeCanvasTexture(`modern_sail_${isDark ? 'd' : 'l'}`, 256, 512, (ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, w, h);
@@ -716,6 +749,19 @@ export function getShipCategory(type, vessel = null) {
   const n = (vessel?.name || '').toLowerCase();
   const combined = `${t} ${n}`;
 
+  if (
+    t.includes('military') ||
+    t.includes('navy') ||
+    t.includes('warship') ||
+    t.includes('coast guard') ||
+    t.includes('destroyer') ||
+    t.includes('frigate') ||
+    t.includes('corvette') ||
+    t.includes('patrol') ||
+    /\b(uss|hms|hmcs|uscg|uscgc|hnlms|fgs|hmas|hnzms)\b/.test(n)
+  ) {
+    return 'military';
+  }
   if (
     t.includes('tanker') ||
     t.includes('crude') ||
@@ -844,6 +890,12 @@ export const SHIP_CATEGORY_META = {
     shortLabel: 'Oceanic Trawler',
     badgeClass: 'border-emerald-400/80 text-emerald-800 bg-emerald-100',
     dotColor: 'bg-emerald-500'
+  },
+  military: {
+    label: 'Military · Naval Destroyer / Frigate',
+    shortLabel: 'Military Vessel',
+    badgeClass: 'border-red-400/80 text-red-800 bg-red-100',
+    dotColor: 'bg-red-500'
   }
 };
 
@@ -2028,6 +2080,151 @@ export function buildPassengerModel(group, isDark) {
 }
 
 // ============================================================================
+// 10. MODERN STEALTH NAVAL DESTROYER / FRIGATE
+// Haze-gray tumblehome stealth hull, main naval gun turret, VLS missile deck,
+// faceted bridge with phased-array radar panels, enclosed stealth mast,
+// twin raked exhaust funnels, hangar & marked aft helicopter landing deck.
+// ============================================================================
+export function buildMilitaryModel(group, isDark) {
+  const hullTex = getHullTextures(isDark ? 0x4b5563 : 0x6e7b8a, { weathering: 0.14, repeatX: 4 });
+  const hullMat = new THREE.MeshStandardMaterial({ map: hullTex.map, bumpMap: hullTex.bumpMap, bumpScale: 0.02, roughness: 0.56, metalness: 0.24 });
+  const superMat = new THREE.MeshStandardMaterial({ color: isDark ? 0x586372 : 0x7b8898, roughness: 0.52, metalness: 0.22 });
+  const darkDeckMat = new THREE.MeshStandardMaterial({ map: getWorkDeckTexture(0x363e4a, 2, 7), roughness: 0.78, metalness: 0.12 });
+  const bottomMat = new THREE.MeshStandardMaterial({ color: isDark ? 0x4c1715 : 0x7c201b, roughness: 0.55, metalness: 0.1 });
+  const bootStripeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5 });
+  const glassMat = new THREE.MeshStandardMaterial({ map: getBridgeGlassTexture(7), roughness: 0.08, metalness: 0.85 });
+  const radarPanelMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.36, metalness: 0.45 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.58 });
+  const gunMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.44, metalness: 0.38 });
+  const darkExhaustMat = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.65 });
+  const helipadMat = new THREE.MeshStandardMaterial({ map: getHelipadTexture(), roughness: 0.8, metalness: 0.08 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35 });
+
+  // Lower anti-fouling hull + sleek sonar bow
+  const lowerStations = [
+    { z: 12.2, wb: 1.0, wm: 1.48, wt: 1.66, yb: 0.06, yt: 0.66 },
+    { z: 7.5, wb: 1.55, wm: 1.85, wt: 1.94, yb: 0.0, yt: 0.66 },
+    { z: 0.0, wb: 1.72, wm: 1.98, wt: 2.04, yb: 0.0, yt: 0.66 },
+    { z: -6.5, wb: 1.25, wm: 1.6, wt: 1.78, yb: 0.0, yt: 0.68 },
+    { z: -11.0, wb: 0.45, wm: 0.78, wt: 0.98, yb: 0.06, yt: 0.74 },
+    { z: -13.6, wb: 0.04, wm: 0.08, wt: 0.14, yb: 0.14, yt: 0.82 },
+  ];
+  addMesh(group, createLoftedHullGeometry(lowerStations), bottomMat);
+  addBulbousBow(group, -13.8, 0.36, 0.34, 0.28, 0.95, bottomMat);
+
+  // Dark tactical boot-top waterline band
+  const stripeStations = lowerStations.map((s) => ({
+    ...s,
+    wb: s.wt * 0.99,
+    wm: s.wt * 1.006,
+    wt: s.wt * 1.012,
+    yb: s.yt - 0.02,
+    yt: s.yt + 0.12,
+  }));
+  addMesh(group, createLoftedHullGeometry(stripeStations, { capDeck: false, capBottom: false }), bootStripeMat, 0, 0, 0, { cast: false });
+
+  // Sleek flared stealth upper hull
+  const upperStations = [
+    { z: 12.2, wb: 1.66, wm: 1.78, wt: 1.82, yb: 0.76, yt: 2.05 },
+    { z: 7.5, wb: 1.94, wm: 2.02, wt: 2.06, yb: 0.76, yt: 2.08 },
+    { z: 0.0, wb: 2.04, wm: 2.1, wt: 2.12, yb: 0.76, yt: 2.18 },
+    { z: -6.5, wb: 1.78, wm: 1.88, wt: 1.96, yb: 0.78, yt: 2.4 },
+    { z: -11.0, wb: 0.98, wm: 1.22, wt: 1.38, yb: 0.82, yt: 2.66 },
+    { z: -13.6, wb: 0.14, wm: 0.24, wt: 0.34, yb: 0.88, yt: 2.94 },
+  ];
+  addMesh(group, createLoftedHullGeometry(upperStations), hullMat);
+
+  // Non-skid dark steel main deck
+  addMesh(group, new THREE.BoxGeometry(3.55, 0.1, 18.2), darkDeckMat, 0, 2.15, -0.4, { cast: false });
+  addBowerAnchors(group, 1.08, 1.95, -11.8, steelMat);
+  addMesh(group, new THREE.CylinderGeometry(0.03, 0.045, 1.45, 8), steelMat, 0, 3.6, -13.1);
+
+  // Foredeck stealth 5-inch naval gun turret + barrel
+  const gunGroup = new THREE.Group();
+  gunGroup.position.set(0, 2.58, -9.2);
+  addMesh(gunGroup, new THREE.BoxGeometry(0.95, 0.62, 1.25), gunMat, 0, 0.12, 0);
+  addMesh(gunGroup, new THREE.BoxGeometry(0.68, 0.38, 0.82), gunMat, 0, 0.42, 0.08, { rx: 0.2 });
+  addMesh(gunGroup, new THREE.CylinderGeometry(0.06, 0.085, 2.25, 10), steelMat, 0, 0.28, -1.55, { rx: Math.PI / 2 - 0.14 });
+  group.add(gunGroup);
+
+  // Recessed VLS (Vertical Launch System) missile cell deck forward of bridge
+  addMesh(group, new THREE.BoxGeometry(2.15, 0.14, 2.45), steelMat, 0, 2.46, -6.55);
+  for (let r = -1; r <= 1; r++) {
+    for (let c = -2; c <= 2; c++) {
+      addMesh(group, new THREE.BoxGeometry(0.28, 0.05, 0.28), darkExhaustMat, c * 0.36, 2.55, -6.55 + r * 0.56, { cast: false });
+    }
+  }
+
+  // Faceted stealth forward superstructure & armored bridge
+  addMesh(group, new THREE.BoxGeometry(3.45, 1.55, 5.2), superMat, 0, 2.95, -2.2);
+  addMesh(group, new THREE.BoxGeometry(3.15, 1.25, 3.9), superMat, 0, 4.3, -2.4);
+  addMesh(group, new THREE.BoxGeometry(2.85, 0.95, 2.6), superMat, 0, 5.32, -2.6);
+
+  // Armored wraparound bridge windows
+  addMesh(group, new THREE.BoxGeometry(2.55, 0.36, 0.08), glassMat, 0, 5.42, -3.92, { rx: -0.14, cast: false });
+  [-1.44, 1.44].forEach((gx) => {
+    addMesh(group, new THREE.BoxGeometry(0.08, 0.34, 1.75), glassMat, gx, 5.42, -2.95, { cast: false });
+  });
+
+  // Four octagonal Aegis-style phased-array radar panels mounted flush on sloped upper deckhouse
+  const panelGeo = new THREE.BoxGeometry(0.95, 0.92, 0.08);
+  addMesh(group, panelGeo, radarPanelMat, -1.1, 4.45, -4.38, { ry: -0.35, cast: false });
+  addMesh(group, panelGeo, radarPanelMat, 1.1, 4.45, -4.38, { ry: 0.35, cast: false });
+  addMesh(group, panelGeo, radarPanelMat, -1.6, 4.45, -1.25, { ry: -Math.PI / 2 + 0.25, cast: false });
+  addMesh(group, panelGeo, radarPanelMat, 1.6, 4.45, -1.25, { ry: Math.PI / 2 - 0.25, cast: false });
+
+  // Integrated enclosed stealth mast + rotating nav radars + satcom/EO sensors
+  addMesh(group, new THREE.CylinderGeometry(0.32, 0.85, 3.4, 4), superMat, 0, 7.45, -2.35, { ry: Math.PI / 4 });
+  addMesh(group, new THREE.BoxGeometry(1.85, 0.09, 0.14), steelMat, 0, 7.65, -2.35);
+  addRotatingRadar(group, 0, 9.15, -2.35, 1.65, whiteMat, 3.0);
+  addRotatingRadar(group, 0, 7.72, -2.85, 1.05, steelMat, 4.0);
+  addMesh(group, new THREE.CylinderGeometry(0.03, 0.055, 1.85, 6), steelMat, 0.65, 8.65, -2.15, { cast: false });
+  addMesh(group, new THREE.CylinderGeometry(0.03, 0.055, 1.65, 6), steelMat, -0.65, 8.55, -2.15, { cast: false });
+  addSatcomDome(group, -0.95, 5.82, -1.85, 0.26);
+  addSatcomDome(group, 0.95, 5.82, -1.85, 0.26);
+
+  // Midships twin angled stealth exhaust stacks + anti-ship missile canisters
+  addMesh(group, new THREE.BoxGeometry(3.2, 1.55, 4.2), superMat, 0, 2.95, 2.2);
+  [-0.95, 0.95].forEach((fx) => {
+    addFunnelAssembly(group, {
+      x: fx,
+      baseY: 3.7,
+      z: 1.55,
+      bottomRadius: 0.48,
+      topRadius: 0.36,
+      height: 1.65,
+      bodyMat: superMat,
+      stripeMat: bootStripeMat,
+      capMat: darkExhaustMat,
+      exhaustMat: steelMat,
+      pipes: 1,
+      rake: 0.14,
+      scaleZ: 1.5,
+    });
+  });
+  // Angled quad Harpoon-style missile launch canisters between funnels
+  [-0.42, 0.42].forEach((mx, i) => {
+    addMesh(group, new THREE.BoxGeometry(0.55, 0.45, 1.45), gunMat, mx, 3.98, 3.35, { rx: 0.42, ry: i === 0 ? -0.35 : 0.35 });
+  });
+
+  // Aft helicopter hangar with twin recessed dark bay doors + aft CIWS dome
+  addMesh(group, new THREE.BoxGeometry(3.25, 1.85, 2.9), superMat, 0, 3.1, 5.45);
+  [-0.78, 0.78].forEach((hx) => {
+    addMesh(group, new THREE.BoxGeometry(1.15, 1.35, 0.08), darkExhaustMat, hx, 2.86, 6.92, { cast: false });
+  });
+  addSatcomDome(group, 0, 4.06, 5.6, 0.3);
+
+  // Wide marked helicopter landing deck at stern
+  addMesh(group, new THREE.BoxGeometry(3.65, 0.12, 4.75), helipadMat, 0, 2.15, 9.45, { cast: false });
+  addRailings(group, [
+    [-1.88, 2.2, 6.8], [-1.88, 2.2, -6.5], [-1.32, 2.66, -11.0],
+    [0, 2.94, -13.3], [1.32, 2.66, -11.0], [1.88, 2.2, -6.5], [1.88, 2.2, 6.8]
+  ], 0.24, steelMat, 2.0);
+  addSternLightPole(group, 0, 2.1, 3.35, 12.0, steelMat);
+  addNavLights(group, [-1.55, 5.55, -3.55], [1.55, 5.55, -3.55], [0, 4.8, -13.1], [0, 3.35, 12.0]);
+}
+
+// ============================================================================
 // MASTER BUILDER DISPATCHER (Recursive safe disposal preserving shared textures)
 // ============================================================================
 export function disposeObjectRecursive(obj) {
@@ -2075,6 +2272,9 @@ export function buildShipModel(category, group, isDark = false) {
       break;
     case 'fishing':
       buildFishingModel(group, isDark);
+      break;
+    case 'military':
+      buildMilitaryModel(group, isDark);
       break;
     case 'cargo':
     default:

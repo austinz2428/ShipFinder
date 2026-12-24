@@ -202,6 +202,7 @@ function getLabelAnchorY(category, scale = 1) {
     case 'pleasure': return 7.8 * scale;
     case 'tug': return 7.2 * scale;
     case 'fishing': return 7.4 * scale;
+    case 'military': return 10.2 * scale;
     default: return 8.8 * scale;
   }
 }
@@ -217,6 +218,7 @@ function getNominalHullLength(category) {
     case 'catamaran': return 18.0;
     case 'tug': return 15.1;
     case 'fishing': return 18.1;
+    case 'military': return 25.8;
     default: return 24.0;
   }
 }
@@ -232,6 +234,7 @@ function getDefaultLengthMeters(category) {
     case 'catamaran': return 20;
     case 'tug': return 32;
     case 'fishing': return 38;
+    case 'military': return 155;
     default: return 150;
   }
 }
@@ -639,6 +642,10 @@ function getVesselScale(vessel, category) {
     if (len <= 0) return 1.04;
     return Math.max(0.86, Math.min(1.24, len / 230));
   }
+  if (category === 'military') {
+    if (len <= 0) return 0.98;
+    return Math.max(0.82, Math.min(1.2, len / 160));
+  }
   if (len <= 0) return 1.0;
   return Math.max(0.82, Math.min(1.22, len / 220));
 }
@@ -650,6 +657,7 @@ function getWaterlineOffset(category) {
   if (category === 'tug' || category === 'fishing') return -0.66;
   if (category === 'laker') return -0.68;
   if (category === 'passenger') return -0.68;
+  if (category === 'military') return -0.68;
   return -0.73; // cargo & tanker sit at loaded boot-top with bulbous bow submerged
 }
 
@@ -663,6 +671,7 @@ function getWakeAnchors(category) {
     case 'fishing': return { sternZ: 7.7, bowZ: -9.8, halfBeam: 2.04 };
     case 'pleasure': return { sternZ: 10.4, bowZ: -10.8, halfBeam: 1.98 };
     case 'tanker': return { sternZ: 11.3, bowZ: -12.6, halfBeam: 2.26 };
+    case 'military': return { sternZ: 12.2, bowZ: -13.6, halfBeam: 2.08 };
     default: return { sternZ: 11.3, bowZ: -12.6, halfBeam: 2.08 };
   }
 }
