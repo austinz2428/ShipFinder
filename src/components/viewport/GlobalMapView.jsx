@@ -110,6 +110,7 @@ const SHIP_COLORS = {
   sailboat: '#14b8a6',   // Teal (Sailboat / Catamaran)
   tug: '#0284c7',        // Blue / Cyan (Tug / Pilot / Special)
   fishing: '#16a34a',    // Green (Fishing)
+  military: '#ef4444',   // Tactical Red (Military / Navy / Coast Guard)
   other: '#94a3b8'       // Slate Gray (Other / Unclassified)
 };
 
@@ -117,6 +118,17 @@ function getShipColor(type, vessel = null) {
   const t = (type || '').toLowerCase();
   const n = (vessel?.name || '').toLowerCase();
   const combined = `${t} ${n}`;
+  if (
+    t.includes('military') ||
+    t.includes('navy') ||
+    t.includes('warship') ||
+    t.includes('coast guard') ||
+    t.includes('destroyer') ||
+    t.includes('frigate') ||
+    t.includes('corvette') ||
+    t.includes('patrol') ||
+    /\b(uss|hms|hmcs|uscg|uscgc|hnlms|fgs|hmas|hnzms)\b/.test(n)
+  ) return SHIP_COLORS.military;
   if (t.includes('tanker') || t.includes('crude') || t.includes('oil') || t.includes('chemical') || t.includes('lng') || t.includes('lpg')) return SHIP_COLORS.tanker;
   if (
     t.includes('sail') ||
@@ -286,6 +298,7 @@ export default function GlobalMapView({
       if (fType === 'SAIL' && c !== SHIP_COLORS.sailboat) return false;
       if (fType === 'TUG' && c !== SHIP_COLORS.tug) return false;
       if (fType === 'FISHING' && c !== SHIP_COLORS.fishing) return false;
+      if (fType === 'MILITARY' && c !== SHIP_COLORS.military) return false;
       if (fType === 'OTHER' && c !== SHIP_COLORS.other) return false;
     }
     return true;
@@ -1108,6 +1121,7 @@ export default function GlobalMapView({
               { key: 'SAIL', label: 'Sail', color: SHIP_COLORS.sailboat, active: 'bg-teal-100 ring-1 ring-teal-400 font-bold' },
               { key: 'TUG', label: 'Tug', color: SHIP_COLORS.tug, active: 'bg-sky-100 ring-1 ring-sky-400 font-bold' },
               { key: 'FISHING', label: 'Fishing', color: SHIP_COLORS.fishing, active: 'bg-emerald-100 ring-1 ring-emerald-400 font-bold' },
+              { key: 'MILITARY', label: 'Military', color: SHIP_COLORS.military, active: 'bg-red-100 ring-1 ring-red-400 font-bold' },
               { key: 'OTHER', label: 'Other', color: SHIP_COLORS.other, active: 'bg-slate-200 ring-1 ring-slate-400 font-bold' },
             ].map((item) => (
               <button
@@ -1172,6 +1186,7 @@ export default function GlobalMapView({
             { key: 'SAIL', label: 'Sail', color: SHIP_COLORS.sailboat, active: 'bg-teal-100 ring-1 ring-teal-400 font-bold' },
             { key: 'TUG', label: 'Tug', color: SHIP_COLORS.tug, active: 'bg-sky-100 ring-1 ring-sky-400 font-bold' },
             { key: 'FISHING', label: 'Fishing', color: SHIP_COLORS.fishing, active: 'bg-emerald-100 ring-1 ring-emerald-400 font-bold' },
+            { key: 'MILITARY', label: 'Military', color: SHIP_COLORS.military, active: 'bg-red-100 ring-1 ring-red-400 font-bold' },
             { key: 'OTHER', label: 'Other', color: SHIP_COLORS.other, active: 'bg-slate-200 ring-1 ring-slate-400 font-bold' },
           ].map((item) => (
             <button

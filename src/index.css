@@ -249,6 +249,14 @@ html.dark .bg-slate-200 {
   background-color: rgba(148, 163, 184, 0.22) !important;
 }
 
+html.dark .bg-red-100 {
+  background-color: rgba(239, 68, 68, 0.2) !important;
+}
+
+html.dark .text-red-800 {
+  color: #fca5a5 !important;
+}
+
 html.dark .text-amber-900,
 html.dark .text-amber-800,
 html.dark .text-amber-700 {

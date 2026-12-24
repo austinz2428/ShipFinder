@@ -239,6 +239,11 @@ export function getBrandingLayout(category, isDark = false) {
         hullX: 2.06, hullY: 1.42, hullZ: 0.9, nameLen: 5.4, nameH: 0.64, isLightHull: false,
         flagX: 0, flagY: 1.99, flagZ: 7.55, poleH: 2.4, flagW: 1.48, flagH: 0.96,
       };
+    case 'military':
+      return {
+        hullX: 2.10, hullY: 1.50, hullZ: -0.6, nameLen: 9.2, nameH: 0.80, isLightHull: false,
+        flagX: 0, flagY: 2.10, flagZ: 12.05, poleH: 2.75, flagW: 1.95, flagH: 1.25,
+      };
     default:
       return {
         hullX: 2.11, hullY: 1.50, hullZ: -0.8, nameLen: 9.6, nameH: 0.88, isLightHull: false,

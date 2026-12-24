@@ -11,6 +11,7 @@ const TYPE_COLORS = {
   sailboat: '#14b8a6',
   tug: '#0284c7',
   fishing: '#16a34a',
+  military: '#ef4444',
   other: '#94a3b8'
 };
 
@@ -18,6 +19,17 @@ function getVesselColor(type, vessel = null) {
   const t = (type || '').toLowerCase();
   const n = (vessel?.name || '').toLowerCase();
   const combined = `${t} ${n}`;
+  if (
+    t.includes('military') ||
+    t.includes('navy') ||
+    t.includes('warship') ||
+    t.includes('coast guard') ||
+    t.includes('destroyer') ||
+    t.includes('frigate') ||
+    t.includes('corvette') ||
+    t.includes('patrol') ||
+    /\b(uss|hms|hmcs|uscg|uscgc|hnlms|fgs|hmas|hnzms)\b/.test(n)
+  ) return TYPE_COLORS.military;
   if (t.includes('tanker') || t.includes('crude') || t.includes('oil') || t.includes('chemical') || t.includes('lng') || t.includes('lpg')) return TYPE_COLORS.tanker;
   if (
     t.includes('sail') ||
