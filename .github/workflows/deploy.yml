@@ -33,7 +33,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Ingest live positions from Open Waters AIS (with Cloud Relay fallback)
-        timeout-minutes: 9
+        timeout-minutes: 12
         env:
           OPENWATERS_API_KEY: ${{ secrets.OPENWATERS_API_KEY }}
           AIS_LISTEN_SECONDS: "25"

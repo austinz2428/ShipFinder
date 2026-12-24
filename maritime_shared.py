@@ -74,6 +74,17 @@ OPENWATERS_GLOBAL_BOXES = [
     [-38.5, 144.0, -32.0, 153.5],  # Australia SE / Sydney / Melbourne (61.75)
     [-32.0, 149.5, -24.5, 156.0],  # Australia East / Brisbane / Gladstone (48.75)
     [-42.0, 170.5, -34.0, 179.0],  # New Zealand / Auckland / Wellington (68.0)
+    # Additional global coasts for full Open Waters coverage (each <= 100 sq deg)
+    [40.8, 27.5, 47.0, 41.8],      # Black Sea / Sea of Azov / Romania / Bulgaria (88.66)
+    [11.5, 41.5, 22.0, 50.0],      # Red Sea South / Bab el-Mandeb / Gulf of Aden (89.25)
+    [62.5, -25.0, 67.5, -12.0],    # Iceland / North Atlantic fishing grounds (65.0)
+    [67.0, 13.0, 71.5, 34.0],      # Arctic Norway / Murmansk / Barents Coast (94.5)
+    [0.0, 97.5, 9.5, 106.5],       # Sumatra / Malaysia / Gulf of Thailand (85.5)
+    [-8.5, 104.5, -1.5, 117.5],    # Indonesia / Java Sea / Bali / Lombok (91.0)
+    [11.5, 118.5, 21.0, 127.5],    # Philippines / Manila / Luzon Strait (85.5)
+    [7.5, 105.0, 18.0, 113.5],     # Vietnam / South China Sea West (89.25)
+    [2.5, 0.5, 8.5, 11.0],         # West Africa / Gulf of Guinea / Lagos (63.0)
+    [-34.5, -75.0, -22.5, -70.0],  # Chile / Valparaiso / Antofagasta (60.0)
 ]
 
 NAV_STATUS_MAP = {

@@ -161,7 +161,7 @@ def init_global_fleet():
 vessels_db = init_global_fleet()
 
 
-def _evict_if_full(target_size=50000):
+def _evict_if_full(target_size=80000):
     """Keep vessels_db bounded for 512MB cloud free tier in one fast pass, favoring recent Great Lakes vessels."""
     overflow = len(vessels_db) - target_size
     if overflow <= 0:
@@ -337,20 +337,26 @@ async def _fetch_openwaters_bbox_group(session, boxes, label, delay_s=2.2):
     for s, w, n, e in boxes:
         url = f"{OPENWATERS_REST_URL}?bbox={s},{w},{n},{e}"
         try:
-            async with session.get(url) as resp:
-                if resp.status == 429:
-                    retry_after = float(resp.headers.get("Retry-After", "15") or 15)
-                    logger.warning("[%s] Open Waters REST 429 on bbox=%s,%s,%s,%s; backing off %.0fs.", label, s, w, n, e, min(retry_after, 30))
-                    await asyncio.sleep(min(retry_after, 30))
-                    continue
-                if resp.status != 200:
-                    logger.warning("[%s] Open Waters REST HTTP %d on bbox=%s,%s,%s,%s", label, resp.status, s, w, n, e)
-                    continue
-                payload = await resp.json()
-                for feat in payload.get("features") or ():
-                    if process_openwaters_feature(feat, vessels_db, update_batch=update_batch) is not None:
-                        updated += 1
-                _evict_if_full()
+            for attempt in range(2):
+                async with session.get(url) as resp:
+                    if resp.status == 429:
+                        retry_after = float(resp.headers.get("Retry-After", "10") or 10)
+                        wait_s = min(max(retry_after, 3.0), 25.0)
+                        if attempt == 0:
+                            logger.warning("[%s] Open Waters REST 429 on bbox=%s,%s,%s,%s; backing off %.0fs and retrying once.", label, s, w, n, e, wait_s)
+                            await asyncio.sleep(wait_s)
+                            continue
+                        logger.warning("[%s] Open Waters REST 429 again on bbox=%s,%s,%s,%s; skipping.", label, s, w, n, e)
+                        break
+                    if resp.status != 200:
+                        logger.warning("[%s] Open Waters REST HTTP %d on bbox=%s,%s,%s,%s", label, resp.status, s, w, n, e)
+                        break
+                    payload = await resp.json()
+                    for feat in payload.get("features") or ():
+                        if process_openwaters_feature(feat, vessels_db, update_batch=update_batch) is not None:
+                            updated += 1
+                    _evict_if_full()
+                    break
         except asyncio.CancelledError:
             raise
         except Exception as err:
