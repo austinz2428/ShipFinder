@@ -494,6 +494,7 @@ function createWakeShaderMaterial(isBow = false) {
     uniforms: {
       uTime: { value: 0 },
       uTravelZ: { value: 0 },
+      uFoamScroll: { value: 0 },
       uStrength: { value: 0.75 },
       uIsBow: { value: isBow ? 1.0 : 0.0 },
     },
@@ -507,14 +508,15 @@ function createWakeShaderMaterial(isBow = false) {
       void main() {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        // Ride cleanly above ocean wave triangles so coarse swell chords never clip the wake
-        wp.y = oceanHeight(wp.xz) + 0.085;
+        // Ride strictly above max wave crest (0.116) so coarse ocean mesh chords never clip the wake
+        wp.y = max(oceanHeight(wp.xz), 0.0) + 0.13;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
       uniform float uTime;
       uniform float uTravelZ;
+      uniform float uFoamScroll;
       uniform float uStrength;
       uniform float uIsBow;
       varying vec2 vUv;
@@ -554,7 +556,7 @@ function createWakeShaderMaterial(isBow = false) {
         if (uIsBow > 0.5) {
           // Curling bow mustache foam radiating from stem (vUv.y = 1 is bow tip, 0 is aft)
           float t = 1.0 - vUv.y;
-          float n = fbm(vec2(x * 6.5, t * 7.0 + uTravelZ * 0.55));
+          float n = fbm(vec2(x * 6.5, t * 7.0 + uFoamScroll * 0.55));
           float armPos = mix(0.04, 0.88, pow(t, 0.72));
           float band = exp(-pow((absX - armPos) / (0.14 + t * 0.14), 2.0));
           float core = exp(-pow(absX / 0.28, 2.0)) * (1.0 - smoothstep(0.0, 0.42, t));
@@ -566,8 +568,8 @@ function createWakeShaderMaterial(isBow = false) {
         } else {
           // Turbulent propeller boil + organic divergent Kelvin V-wake (vUv.y = 1 is transom, 0 is far astern)
           float t = 1.0 - vUv.y;
-          float n1 = fbm(vec2(x * 5.2, t * 14.0 + uTravelZ * 0.48));
-          float n2 = fbm(vec2(x * 11.0 + uTime * 0.35, t * 22.0 + uTravelZ * 0.75));
+          float n1 = fbm(vec2(x * 5.2, t * 14.0 + uFoamScroll * 0.48));
+          float n2 = fbm(vec2(x * 11.0 + uTime * 0.35, t * 22.0 + uFoamScroll * 0.75));
           float turb = 0.55 * n1 + 0.45 * n2;
 
           // Center churned prop wash widening gently behind transom
@@ -936,7 +938,7 @@ export default function TopographicalView({
       depthWrite: false,
     });
     const compassMesh = new THREE.Mesh(compassGeo, compassMat);
-    compassMesh.position.y = 0.14;
+    compassMesh.position.y = 0.16;
     compassMesh.renderOrder = 3;
     scene.add(compassMesh);
 
@@ -950,7 +952,7 @@ export default function TopographicalView({
       depthWrite: false,
     });
     const lubberMesh = new THREE.Mesh(lubberGeo, lubberMat);
-    lubberMesh.position.set(0, 0.15, -18.5);
+    lubberMesh.position.set(0, 0.17, -18.5);
     lubberMesh.renderOrder = 4;
     scene.add(lubberMesh);
 
@@ -1157,7 +1159,10 @@ export default function TopographicalView({
     };
 
     let animId;
-    let travelZ = 0;
+    let openTravelZ = 0;
+    let wakeFoamScroll = 0;
+    let driftZ = 0;
+    let lastFixKey = '';
     let lastNearbyCheck = -10;
     const clock = new THREE.Clock();
     const target = new THREE.Vector3(0, 2.2, 0);
@@ -1181,17 +1186,40 @@ export default function TopographicalView({
         rebuildNearbyShips(currentVessel, allVesselsRef.current);
       }
 
-      // Scroll the endless realistic ocean past the hull proportionally to real AIS speed
-      if (underway) {
-        const unitsPerSec = Math.max(1.2, Math.min(6.5, realSog * 0.36));
-        travelZ -= delta * unitsPerSec;
+      // Dead-reckon real-world shoreline, piers, buildings, and anchored nearby vessels astern (+Z)
+      // when underway so the vessel visibly moves past terrain in exact lockstep with the water.
+      // Reset driftZ whenever the selected vessel or its GPS fix updates.
+      const fixKey = `${currentVessel?.mmsi || ''}|${currentVessel?.lat ?? ''}|${currentVessel?.lon ?? ''}|${currentVessel?.time_utc ?? ''}`;
+      if (fixKey !== lastFixKey) {
+        lastFixKey = fixKey;
+        driftZ = 0;
       }
+
+      const scale = vesselGroup.scale.x;
+      const unitsPerMNow = getWorldUnitsPerMeter(currentVessel, cat, scale);
+      const portActive = Boolean(showPortTerrainRef.current && portDataRef.current?.hasLand);
+
+      if (underway) {
+        const foamSpeed = Math.max(1.2, Math.min(6.5, realSog * 0.36));
+        wakeFoamScroll -= delta * foamSpeed;
+        if (portActive) {
+          // 1 knot = 0.514444 m/s -> exact 1:1 world units/sec matching piers & terrain scale
+          const driftUnitsPerSec = Math.max(0.05, realSog * 0.514444 * unitsPerMNow);
+          const maxDriftZ = Math.max(180, Math.min(900, 1800 * unitsPerMNow));
+          driftZ = Math.min(maxDriftZ, driftZ + delta * driftUnitsPerSec);
+        } else {
+          openTravelZ -= delta * foamSpeed;
+        }
+      }
+      const waterTravelZ = portActive ? -driftZ : openTravelZ;
       waterMat.uniforms.uTime.value = elapsedTime;
-      waterMat.uniforms.uTravelZ.value = travelZ;
+      waterMat.uniforms.uTravelZ.value = waterTravelZ;
       wakeMat.uniforms.uTime.value = elapsedTime;
-      wakeMat.uniforms.uTravelZ.value = travelZ;
+      wakeMat.uniforms.uTravelZ.value = waterTravelZ;
+      wakeMat.uniforms.uFoamScroll.value = wakeFoamScroll;
       bowWaveMat.uniforms.uTime.value = elapsedTime;
-      bowWaveMat.uniforms.uTravelZ.value = travelZ;
+      bowWaveMat.uniforms.uTravelZ.value = waterTravelZ;
+      bowWaveMat.uniforms.uFoamScroll.value = wakeFoamScroll;
 
       // Seat hull accurately right at its waterline with realistic wave bobbing (+ gentle breeze heel for sailboats)
       const baseWaterlineY = getWaterlineOffset(cat) * vesselGroup.scale.y;
@@ -1206,18 +1234,18 @@ export default function TopographicalView({
 
       // Scale & rotate 360° compass ring + accurate 3D port terrain so N always points True North.
       // Shift portRoot so the hero vessel's exact AIS GPS antenna (to_bow/to_stern/to_port/to_starboard)
-      // sits precisely over its real (lat, lon) pier/berth coordinate!
-      const scale = vesselGroup.scale.x;
+      // starts precisely over its real (lat, lon) pier/berth coordinate and drifts astern (+Z) while underway.
       const compassScale = Math.max(0.88, Math.min(1.22, scale));
       const headingRad = (heroHeading * Math.PI) / 180;
       compassMesh.scale.setScalar(compassScale);
       compassMesh.rotation.y = headingRad;
-      const unitsPerMNow = getWorldUnitsPerMeter(currentVessel, cat, scale);
       const { antX: heroAntX, antZ: heroAntZ } = getAntennaLocalXZ(currentVessel, unitsPerMNow);
-      portRoot.position.set(heroAntX, 0, heroAntZ);
+      const activeDriftZ = portActive ? driftZ : 0;
+      portRoot.position.set(heroAntX, 0, heroAntZ + activeDriftZ);
       portRoot.rotation.y = headingRad;
+      nearbyGroup.position.set(0, 0, activeDriftZ);
       const lubberDist = 14.5 * compassScale;
-      lubberMesh.position.set(0, 0.15, -lubberDist - 2.6);
+      lubberMesh.position.set(0, 0.17, -lubberDist - 2.6);
       lubberMesh.scale.set(1, 1, Math.max(0.65, compassScale * 0.85));
 
       // Wave-riding bow spray + trailing turbulent Kelvin V-wake (vanish cleanly when moored)
@@ -1302,7 +1330,11 @@ export default function TopographicalView({
       nearbyMeshesRef.current.forEach((n) => {
         const el = nearbyLabelElsRef.current.get(n.mmsi);
         if (!el) return;
-        anchorVec.set(n.x, n.baseY + getLabelAnchorY(n.cat, n.scale), n.z);
+        anchorVec.set(
+          n.x + nearbyGroup.position.x,
+          n.baseY + getLabelAnchorY(n.cat, n.scale),
+          n.z + nearbyGroup.position.z
+        );
         proj.copy(anchorVec).project(camera);
         if (proj.z < 1 && proj.z > -1 && proj.x > -1.02 && proj.x < 1.02 && proj.y > -1.02 && proj.y < 1.02) {
           const sx = ((proj.x + 1) * cw) / 2;
