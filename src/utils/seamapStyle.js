@@ -246,6 +246,73 @@ export function getCachedSeamapStyleSync(isDark = false) {
   return darkStyleCache;
 }
 
+const SUBSCRIPT_MATCH = (tenthsExpr) => [
+  'match',
+  tenthsExpr,
+  1, '\u200a\u2081',
+  2, '\u200a\u2082',
+  3, '\u200a\u2083',
+  4, '\u200a\u2084',
+  5, '\u200a\u2085',
+  6, '\u200a\u2086',
+  7, '\u200a\u2087',
+  8, '\u200a\u2088',
+  9, '\u200a\u2089',
+  '',
+];
+
+function buildConvertedSoundingExpr(propName, unit) {
+  const metersExpr = ['to-number', ['get', propName], 0];
+  if (unit === 'ft') {
+    const valExpr = ['*', metersExpr, 3.28084];
+    return ['concat', ['to-string', ['round', valExpr]], ' ft'];
+  }
+  const factor = unit === 'fa' ? 0.546806649 : 1.0;
+  const scaled = factor === 1.0 ? metersExpr : ['*', metersExpr, factor];
+  const roundedTenths = ['round', ['*', scaled, 10]];
+  const whole = ['floor', ['/', roundedTenths, 10]];
+  const tenths = ['%', roundedTenths, 10];
+  return [
+    'concat',
+    ['to-string', whole],
+    SUBSCRIPT_MATCH(tenths),
+  ];
+}
+
+function buildConvertedContourExpr(propName, unit) {
+  const metersExpr = ['to-number', ['get', propName], 0];
+  if (unit === 'ft') {
+    return ['concat', ['to-string', ['round', ['*', metersExpr, 3.28084]]], ' ft'];
+  }
+  if (unit === 'fa') {
+    const faRounded = ['/', ['round', ['*', ['*', metersExpr, 0.546806649], 10]], 10];
+    return ['concat', ['to-string', faRounded], ' fa'];
+  }
+  return ['to-string', ['get', propName]];
+}
+
+/**
+ * Update live Seamap vector chart depth soundings, contour labels, and hazard depths
+ * directly on the MapLibre GL style so switching ft / m / fa updates the entire chart instantly.
+ */
+export function applyChartDepthUnits(gl, unit = 'ft') {
+  if (!gl || typeof gl.getLayer !== 'function') return;
+  const updates = [
+    ['soundings', buildConvertedSoundingExpr('depth_m', unit)],
+    ['contour-labels', buildConvertedContourExpr('depth_abs_m', unit)],
+    ['hazard-depths', buildConvertedSoundingExpr('depth', unit)],
+  ];
+  for (const [layerId, expr] of updates) {
+    try {
+      if (gl.getLayer(layerId)) {
+        gl.setLayoutProperty(layerId, 'text-field', expr);
+      }
+    } catch {
+      // Ignore transient style load states
+    }
+  }
+}
+
 export function applyChartLayerVisibility(gl, visibility) {
   if (!gl || typeof gl.getStyle !== 'function') return;
   const styleLayers = gl.getStyle()?.layers;
