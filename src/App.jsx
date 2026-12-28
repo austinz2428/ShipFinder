@@ -1,346 +1,305 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { aisClient } from './services/aisClient';
-import TopBar from './components/hud/TopBar';
-import LiveFleetSidebar from './components/hud/LiveFleetSidebar';
-import TopographicalView from './components/viewport/TopographicalView';
-import GlobalMapView from './components/viewport/GlobalMapView';
 import { fetchVesselTrack24h } from './utils/vesselTracks';
+import { isGreatLakesVessel } from './utils/vesselFilters';
+import { ageMs, shipKind } from './utils/ship';
+import { DEFAULT_CHART_LAYER_VISIBILITY } from './utils/seamapStyle';
+import { portTraffic } from './utils/ports';
+import { PORTS } from './data/ports';
+import { REGION as SOO } from './utils/soo';
+import { useMediaQuery, usePersisted, useSampled } from './hooks';
+import ChartView from './components/chart/ChartView';
+import ShipKey from './components/chart/ShipKey';
+import { AlertsMenu, ChartMenu, NightButton } from './components/chart/Tools';
+import Panel from './components/fleet/Panel';
+import StatusMenu from './components/fleet/StatusMenu';
+import { Toast } from './components/ui/controls';
 
-const SAVED_FLEET_KEY = 'shipfinder_saved_fleet';
-const DARK_MODE_KEY = 'shipfinder_dark_mode';
+const ShipView = lazy(() => import('./components/viewport/ShipView'));
 
-function loadDarkMode() {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(DARK_MODE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
+const PortView = lazy(() => import('./components/port/PortView'));
 
-function loadSavedFleet() {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(SAVED_FLEET_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((v) => v && v.mmsi) : [];
-  } catch {
-    return [];
-  }
+const SAULT = PORTS.find((p) => p.id === 'sault');
+// Over the approach below the locks, looking up both chambers towards Lake Superior
+const LOCK_VIEW = { lat: 46.5029, lon: -84.3535, dist: 880, azimuth: 1.35, tilt: 0.42 };
+
+const NONE = [];
+const isEmpty = (list) => list.length === 0;
+
+function withFocus(v) {
+  return { ...v, _focusTs: Date.now() };
 }
 
 export default function App() {
-  const [currentView, setCurrentView] = useState('map'); // 'map' | 'topo'
-  const [vessels, setVessels] = useState([]);
-  const [alerts, setAlerts] = useState([]);
-  const [selectedVessel, setSelectedVessel] = useState(null);
-  const [sidebarMode, setSidebarMode] = useState('list'); // 'list' | 'details'
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== 'undefined' ? window.innerWidth < 768 : false);
-  const [trackState, setTrackState] = useState({ status: 'idle', data: null });
-  const [latency, setLatency] = useState(82);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [feedMode, setFeedMode] = useState('CONNECTING');
-  const [relayUrl, setRelayUrl] = useState(null);
-  const [lastSyncTime, setLastSyncTime] = useState(null);
-  const [savedFleet, setSavedFleet] = useState(() => loadSavedFleet());
-  const [darkMode, setDarkMode] = useState(() => loadDarkMode());
+  const [vessels, setVessels] = useState(NONE);
+  const [alerts, setAlerts] = useState(NONE);
+  const [feed, setFeed] = useState({ mode: 'CONNECTING', latency: 0, lastSync: null });
+  const [selected, setSelected] = useState(null);
+  const [track, setTrack] = useState({ status: 'idle', data: null });
+  const [scrub, setScrub] = useState(null);
+  const [bounds, setBounds] = useState(null);
+  const [view3D, setView3D] = useState(false);
+  const [portId, setPortId] = useState(null);
+  const [portFocus, setPortFocus] = useState(0);
+  const [portView, setPortView] = useState(false);
+  const [sooChart, setSooChart] = useState(false);
+  const [details3D, setDetails3D] = useState(false);
+  const [toast, setToast] = useState(null);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(DARK_MODE_KEY, darkMode ? '1' : '0');
-    } catch {
-      // Ignore storage quota errors
-    }
-    if (typeof document !== 'undefined') {
-      document.documentElement.classList.toggle('dark', darkMode);
-    }
-    setLayers((prev) => (prev.aisDark === darkMode ? prev : { ...prev, aisDark: darkMode }));
-  }, [darkMode]);
+  const mobile = useMediaQuery('(max-width: 719px)');
+  const [collapsed, setCollapsed] = useState(mobile);
+  const [scope, setScope] = useState('view');
+  const [kinds, setKinds] = useState(() => new Set());
+  const [maxAge, setMaxAge] = useState(0);
+  const [keyOpen, setKeyOpen] = usePersisted('shipfinder_key_open', true);
+  const [base, setBase] = usePersisted('shipfinder_chart', 'seamap');
+  const [chartLayers, setChartLayers] = usePersisted('shipfinder_chart_layers', DEFAULT_CHART_LAYER_VISIBILITY);
+  const [depthUnit, setDepthUnit] = usePersisted('shipfinder_units', 'ft');
+  const [saved, setSaved] = usePersisted('shipfinder_saved_fleet', NONE);
+  const [darkPref, setDarkPref] = usePersisted('shipfinder_dark_mode', window.matchMedia('(prefers-color-scheme: dark)').matches ? 1 : 0);
+  const dark = Boolean(darkPref);
+  const units = depthUnit === 'm' ? 'm' : 'ft';
+  const searchRef = useRef(null);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(SAVED_FLEET_KEY, JSON.stringify(savedFleet));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [savedFleet]);
+  useEffect(() => { document.documentElement.classList.toggle('dark', dark); }, [dark]);
+  useEffect(() => setCollapsed(mobile), [mobile]);
 
-  const savedMmsis = useMemo(
-    () => new Set(savedFleet.map((v) => String(v.mmsi))),
-    [savedFleet]
-  );
-
-  const handleToggleSaveVessel = (vessel) => {
-    if (!vessel || !vessel.mmsi) return;
-    const key = String(vessel.mmsi);
-    setSavedFleet((prev) => {
-      if (prev.some((v) => String(v.mmsi) === key)) {
-        return prev.filter((v) => String(v.mmsi) !== key);
-      }
-      const snapshot = {
-        mmsi: vessel.mmsi,
-        imo: vessel.imo,
-        name: vessel.name,
-        type: vessel.type,
-        flag: vessel.flag,
-        flag_code: vessel.flag_code,
-        lat: vessel.lat,
-        lon: vessel.lon,
-        sog: vessel.sog,
-        cog: vessel.cog,
-        heading: vessel.heading,
-        length: vessel.length,
-        width: vessel.width,
-        draft: vessel.draft,
-        destination: vessel.destination,
-        eta: vessel.eta,
-        lake: vessel.lake,
-        strait: vessel.strait,
-        nav_status: vessel.nav_status,
-        time_utc: vessel.time_utc,
-        last_updated: vessel.last_updated,
-        is_great_lakes: vessel.is_great_lakes,
-        source: vessel.source,
-        station: vessel.station,
-        to_bow: vessel.to_bow,
-        to_stern: vessel.to_stern,
-        to_port: vessel.to_port,
-        to_starboard: vessel.to_starboard,
-      };
-      return [snapshot, ...prev];
-    });
+  const toggleDark = () => {
+    const flip = () => setDarkPref(dark ? 0 : 1);
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return flip();
+    document.startViewTransition(() => flushSync(flip));
+    return undefined;
   };
 
-  const [layers, setLayers] = useState({
-    tracks: true,
-    anchorage: true,
-    aisDark: false,
-    bathymetry: false,
-    weather: false
-  });
-
-  // Connect to AIS client and subscribe to stream
   useEffect(() => {
     aisClient.connect();
-
-    const unsubscribe = aisClient.subscribe((data) => {
-      setVessels(data.vessels);
-      if (data.alerts) {
-        setAlerts(data.alerts);
-      }
-      if (data.latency) {
-        setLatency(data.latency);
-      }
-      if (data.feedMode) {
-        setFeedMode(data.feedMode);
-      }
-      if (data.relayUrl !== undefined) {
-        setRelayUrl(data.relayUrl);
-      }
-      if (data.lastSyncTime) {
-        setLastSyncTime(data.lastSyncTime);
-      }
-
-      // Keep the map open on the United States with no ship auto-selected.
-      // Only refresh live telemetry when the user has actively selected a vessel.
-      setSelectedVessel((prev) => {
+    return aisClient.subscribe((d) => {
+      setVessels(d.vessels);
+      setAlerts(d.alerts || NONE);
+      setFeed((f) => (f.mode === d.feedMode && f.latency === d.latency && f.lastSync === d.lastSyncTime
+        ? f : { mode: d.feedMode, latency: d.latency, lastSync: d.lastSyncTime }));
+      setSelected((prev) => {
         if (!prev) return null;
-        const updated = data.vessels.find((v) => String(v.mmsi) === String(prev.mmsi));
-        if (!updated) return prev;
-        const preservedTrack = (Array.isArray(updated.track) && updated.track.length >= (prev.track?.length || 0))
-          ? updated.track
-          : prev.track;
-        return {
-          ...updated,
-          ...(preservedTrack ? { track: preservedTrack } : {}),
-          ...(prev._focusTs ? { _focusTs: prev._focusTs } : {})
-        };
+        const next = d.vessels.find((v) => String(v.mmsi) === String(prev.mmsi));
+        if (!next) return prev;
+        const keepTrack = (prev.track?.length || 0) > (next.track?.length || 0);
+        return { ...next, track: keepTrack ? prev.track : next.track, _focusTs: prev._focusTs };
       });
     });
-
-    return () => unsubscribe();
   }, []);
 
-  // Fetch real 24h voyage track from Open Waters once per selected vessel (shared by left pane + map + mini-GPS)
+  // One request per selected ship; the chart, details and 3D inset all share it.
+  const selectedId = selected?.mmsi;
   useEffect(() => {
-    const mmsi = selectedVessel?.mmsi;
-    if (!mmsi) {
-      setTrackState({ status: 'idle', data: null });
+    if (!selectedId) {
+      setTrack({ status: 'idle', data: null });
+      return undefined;
+    }
+    const ctl = new AbortController();
+    setTrack({ status: 'loading', data: null });
+    fetchVesselTrack24h(selectedId, ctl.signal)
+      .then((data) => { if (!ctl.signal.aborted) setTrack({ status: data ? 'ready' : 'none', data }); })
+      .catch(() => { if (!ctl.signal.aborted) setTrack({ status: 'error', data: null }); });
+    return () => ctl.abort();
+  }, [selectedId]);
+  const segments = track.data?.segments || null;
+
+  // Lists and counts work from a slower sample so rows hold still long enough to be chosen.
+  const sampled = useSampled(vessels, 5000, isEmpty);
+  const { inView, lakes, lakesAll, counts, lakeTotal } = useMemo(() => {
+    const now = Date.now();
+    const out = { inView: [], lakes: [], lakesAll: [], counts: {}, lakeTotal: 0 };
+    const wide = bounds && bounds.east - bounds.west >= 360;
+    for (const v of sampled) {
+      const lake = isGreatLakesVessel(v);
+      if (lake) {
+        out.lakeTotal++;
+        out.lakesAll.push(v);
+      }
+      if (maxAge && ageMs(v, now) > maxAge) continue;
+      const kind = shipKind(v);
+      const pass = !kinds.size || kinds.has(kind);
+      if (lake && pass) out.lakes.push(v);
+      if (!bounds || v.lat < bounds.south || v.lat > bounds.north) continue;
+      const lon = wide ? v.lon : bounds.west + ((((v.lon - bounds.west) % 360) + 360) % 360);
+      if (!wide && lon > bounds.east) continue;
+      out.counts[kind] = (out.counts[kind] || 0) + 1;
+      if (pass) out.inView.push(v);
+    }
+    return out;
+  }, [sampled, bounds, kinds, maxAge]);
+
+  const savedShips = useMemo(() => {
+    if (!saved.length) return NONE;
+    const live = new Map(sampled.map((v) => [String(v.mmsi), v]));
+    return saved.map((s) => live.get(String(s.mmsi)) || s);
+  }, [saved, sampled]);
+
+  const portsOpen = scope === 'ports';
+  const traffic = useMemo(() => (portsOpen ? portTraffic(sampled) : null), [portsOpen, sampled]);
+  const port = (portsOpen && traffic.find((r) => r.port.id === portId)?.port) || null;
+  // The Soo Locks tab is the live 3D scene with its board beside it, unless the chart was asked for
+  const sooOpen = scope === 'soo', soo3D = sooOpen && !selected && !sooChart;
+  const scene = view3D || portView || soo3D;
+  const pickScope = (next) => {
+    setScope(next);
+    if (next !== 'soo') return;
+    setSooChart(false);
+    setCollapsed(false);
+  };
+  const center = useMemo(() => bounds && { lat: (bounds.north + bounds.south) / 2, lon: (bounds.east + bounds.west) / 2 }, [bounds]);
+  // Choosing a ship or a port goes straight to its 3D scene; the chart is one step back from there
+  const pickPort = useCallback((id) => {
+    setSelected(null);
+    setPortId(id);
+    setPortView(Boolean(id));
+    if (id) setCollapsed(window.matchMedia('(max-width: 719px)').matches);
+  }, []);
+
+  const select = useCallback((v) => {
+    const placed = Number.isFinite(v.lat) && Number.isFinite(v.lon);
+    setView3D(placed);
+    setDetails3D(placed && !window.matchMedia('(max-width: 719px)').matches);
+    setPortView(false);
+    setSelected(withFocus(v));
+    setCollapsed(window.matchMedia('(max-width: 719px)').matches);
+  }, []);
+  const deselect = useCallback(() => {
+    setView3D(false);
+    setDetails3D(false);
+    setSelected(null);
+  }, []);
+
+  const isSaved = selected ? saved.some((s) => String(s.mmsi) === String(selected.mmsi)) : false;
+  const toggleSave = () => {
+    if (!isSaved) {
+      const { track: _t, _focusTs: _f, ...snapshot } = selected;
+      setSaved((list) => [snapshot, ...list]);
+      setToast(null);
       return;
     }
-    const controller = new AbortController();
-    setTrackState({ status: 'loading', data: null });
-    fetchVesselTrack24h(mmsi, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setTrackState({ status: res ? 'ready' : 'none', data: res });
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setTrackState({ status: 'error', data: null });
-        }
-      });
-    return () => controller.abort();
-  }, [selectedVessel?.mmsi]);
-
-  const selectedTrackSegments = trackState.status === 'ready' ? trackState.data?.segments || null : null;
-  const detailsOpenInSidebar = !sidebarCollapsed && sidebarMode === 'details' && Boolean(selectedVessel);
-
-  const handleSelectVessel = (vessel, openDetails = true) => {
-    if (currentView !== 'map') {
-      setCurrentView('map');
-    }
-    // Tag with focus timestamp so map flyTo re-triggers even for the same vessel
-    setSelectedVessel(() => ({
-      ...vessel,
-      _focusTs: Date.now()
-    }));
-    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    if (openDetails) {
-      setSidebarMode('details');
-      setSidebarCollapsed(false);
-    } else if (isMobile) {
-      setSidebarCollapsed(true);
-    } else {
-      setSidebarMode('details');
-      setSidebarCollapsed(false);
-    }
+    const before = saved;
+    setSaved((list) => list.filter((s) => String(s.mmsi) !== String(selected.mmsi)));
+    setToast({ id: Date.now(), text: `${selected.name} removed from saved ships`, undo: () => setSaved(before) });
   };
 
-  const handleCenterMapOnVessel = (vessel) => {
-    if (!vessel) return;
-    if (currentView !== 'map') {
-      setCurrentView('map');
-    }
-    setSelectedVessel(() => ({
-      ...vessel,
-      _focusTs: Date.now()
-    }));
-  };
+  const onBounds = useCallback((b) => setBounds(b), []);
+  // The feed sends updates for the charted area only, except while every port's traffic is being counted.
+  const everywhere = portsOpen && !portId;
+  // In 3D that area is the one round the scene, wherever the chart was left.
+  const eye = view3D ? selected : portView ? port : null;
+  const eyeLat = eye ? Math.round(eye.lat * 10) / 10 : null, eyeLon = eye ? Math.round(eye.lon * 10) / 10 : null;
+  useEffect(() => {
+    if (!bounds) return undefined;
+    const t = setTimeout(() => {
+      if (soo3D) aisClient.setViewport(SOO);
+      else if (eyeLat !== null) aisClient.setViewport({ minLat: eyeLat - 0.3, maxLat: eyeLat + 0.3, minLon: eyeLon - 0.5, maxLon: eyeLon + 0.5 });
+      else aisClient.setViewport(everywhere || bounds.zoom <= 3 ? null : { minLat: bounds.south, maxLat: bounds.north, minLon: bounds.west, maxLon: bounds.east });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [bounds, everywhere, eyeLat, eyeLon, soo3D]);
 
-  const handleOpenDetails = () => {
-    setSidebarMode('details');
-    setSidebarCollapsed(false);
-  };
+  useEffect(() => {
+    const onKey = (e) => {
+      const typing = e.target.closest?.('input, textarea, [contenteditable]');
+      if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !scene) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key === 'Escape' && !typing) {
+        if (view3D) {
+          setView3D(false);
+          setDetails3D(false);
+        } else if (portView) setPortView(false);
+        else if (selected) setSelected(null);
+        else if (portsOpen) setPortId(null);
+        else if (soo3D) setSooChart(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [view3D, selected, portView, portsOpen, scene, soo3D]);
 
-  const handleSwitchToTopographical = () => {
-    setCurrentView('topo');
-    setSidebarCollapsed(true); // Collapse unified left pane so 3D fairway and Live Mini GPS screen are front & center
-  };
+  const insets = useMemo(() => (mobile
+    ? { left: 0, top: 112, bottom: selected || port ? 206 : 128 }
+    : { left: collapsed ? 0 : 392, top: 0, bottom: 0 }), [mobile, collapsed, Boolean(selected || port)]);
+  const alert = selected ? alerts.find((a) => String(a.mmsi) === String(selected.mmsi)) : null;
+  const clearFilters = useCallback(() => {
+    setKinds(new Set());
+    setMaxAge(0);
+  }, []);
+  const status = { ...feed, total: vessels.length, lakes: lakeTotal };
+  const showPanel = !portView && (!view3D || details3D);
 
   return (
-    <div className={`w-full h-full min-h-[100dvh] max-h-[100dvh] flex flex-col overflow-hidden font-mono ${
-      layers.aisDark ? 'bg-[#14171d] text-[#e0e4ec]' : 'bg-[#e9eaec] text-[#111317]'
-    }`}>
-      {/* 1. Top Bar */}
-      <TopBar
-        currentView={currentView}
-        onToggleView={(view) => {
-          setCurrentView(view);
-          if (view === 'topo') {
-            setSidebarCollapsed(true);
-          } else if (typeof window !== 'undefined' && window.innerWidth >= 768) {
-            setSidebarCollapsed(false);
-          }
-        }}
-        selectedVessel={selectedVessel}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        allVessels={vessels}
-        onSelectVessel={(v) => handleSelectVessel(v, true)}
-        alerts={alerts}
-        latency={latency}
-        feedMode={feedMode}
-        relayUrl={relayUrl}
-        lastSyncTime={lastSyncTime}
-        darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+    <div className="app" data-view={scene ? '3d' : 'chart'}>
+      <ChartView
+        vessels={vessels} selected={selected} track={segments} scrub={scrub} kinds={kinds} maxAge={maxAge || Infinity}
+        base={base} dark={dark} active={!scene} chartLayers={chartLayers} depthUnit={depthUnit} insets={insets}
+        ports={traffic} port={selected ? null : sooOpen ? SAULT : port} portFocus={portFocus} onPort={pickPort} onSelect={select} onBounds={onBounds}
       />
 
-      {/* 2. Main Fullscreen Workspace Layout */}
-      <div className="flex-1 min-h-0 flex flex-row overflow-hidden relative">
-        {/* Unified Left Pane: Fleet Directory ↔ Ship Details */}
-        <LiveFleetSidebar
-          vessels={vessels}
-          selectedVessel={selectedVessel}
-          onSelectVessel={(v) => handleSelectVessel(v, true)}
-          isCollapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
-          savedFleet={savedFleet}
-          savedMmsis={savedMmsis}
-          onToggleSaveVessel={handleToggleSaveVessel}
-          sidebarMode={sidebarMode}
-          onBackToList={() => setSidebarMode('list')}
-          onSwitchToTopographical={handleSwitchToTopographical}
-          onCenterMap={handleCenterMapOnVessel}
-          alerts={alerts}
-          trackState={trackState}
+      {view3D && selected && (
+        <div className="scene">
+          <Suspense fallback={<div className="scene-loading" role="status">Building the scene</div>}>
+            <ShipView
+              vessel={selected} vessels={vessels} dark={dark} mobile={mobile}
+              onClose={() => { setView3D(false); setDetails3D(false); }}
+              onToggleDrawer={() => { setDetails3D((d) => !d); setCollapsed(false); }}
+              showDrawer={details3D} onShip={(v) => setSelected(withFocus(v))}
+            />
+          </Suspense>
+        </div>
+      )}
+
+      {portView && port && (
+        <div className="scene">
+          <Suspense fallback={<div className="scene-loading" role="status">Loading {port.name}</div>}>
+            <PortView port={port} vessels={vessels} units={units} dark={dark} mobile={mobile} onClose={() => setPortView(false)} onShip={select} />
+          </Suspense>
+        </div>
+      )}
+
+      {soo3D && (
+        <div className="scene">
+          <Suspense fallback={<div className="scene-loading" role="status">Loading the Soo Locks</div>}>
+            <PortView port={SAULT} focus={LOCK_VIEW} beside vessels={vessels} units={units} dark={dark} mobile={mobile} onClose={() => { setSooChart(true); if (mobile) setCollapsed(true); }} onShip={select} />
+          </Suspense>
+        </div>
+      )}
+
+      {showPanel && (
+        <Panel
+          all={vessels} inView={inView} lakes={lakes} lakesAll={lakesAll} saved={savedShips} scope={scope} onScope={pickScope}
+          selected={selected} onSelect={select} collapsed={collapsed} onCollapse={setCollapsed} mobile={mobile}
+          units={units} dark={dark} feed={status} filtered={kinds.size > 0 || maxAge > 0} onClearFilters={clearFilters} searchRef={searchRef}
+          traffic={traffic} port={port} center={center} onPort={pickPort}
+          portProps={{ onOpen3D: () => setPortView(true), onCenter: () => { setPortFocus((n) => n + 1); if (mobile) setCollapsed(true); } }}
+          sooProps={{ chart: sooChart, onOpen3D: () => setSooChart(false) }}
+          shipProps={{
+            alert, saved: isSaved, track, onBack: deselect, onToggleSave: toggleSave, onScrub: setScrub,
+            onCenter: () => { setView3D(false); setSelected((v) => withFocus(v)); if (mobile) setCollapsed(true); },
+            onOpen3D: () => { setView3D(true); setDetails3D(false); },
+          }}
         />
+      )}
 
-        {/* Mobile Backdrop when Unified Left Pane Open */}
-        {!sidebarCollapsed && (
-          <div
-            className="sm:hidden fixed inset-0 bg-black/60 z-[65] backdrop-blur-sm"
-            onClick={() => setSidebarCollapsed(true)}
-          />
-        )}
-
-        {/* Full-Width Map / 3D Viewport */}
-        <main className="flex-1 h-full min-h-0 relative overflow-hidden">
-          {currentView === 'map' ? (
-            <GlobalMapView
-              vessels={vessels}
-              selectedVessel={selectedVessel}
-              selectedTrackSegments={selectedTrackSegments}
-              onSelectVessel={(v) => handleSelectVessel(v, false)}
-              onSwitchToTopographical={handleSwitchToTopographical}
-              onOpenDrawer={handleOpenDetails}
-              drawerOpen={detailsOpenInSidebar}
-              layers={layers}
-              alerts={alerts}
-              isSavedVessel={selectedVessel ? savedMmsis.has(String(selectedVessel.mmsi)) : false}
-              onToggleSaveVessel={handleToggleSaveVessel}
-            />
-          ) : (
-            <TopographicalView
-              vessel={selectedVessel}
-              allVessels={vessels}
-              trackSegments={selectedTrackSegments}
-              onReturnToGlobe={() => {
-                setCurrentView('map');
-                if (typeof window !== 'undefined' && window.innerWidth >= 768) {
-                  setSidebarCollapsed(false);
-                }
-              }}
-              onToggleDrawer={() => {
-                if (detailsOpenInSidebar) {
-                  setSidebarCollapsed(true);
-                } else {
-                  setSidebarMode('details');
-                  setSidebarCollapsed(false);
-                }
-              }}
-              showDrawer={detailsOpenInSidebar}
-              layers={layers}
-            />
-          )}
-
-          {/* Mobile Floating Fleet Button (shifts cleanly above bottom card & respects safe area) */}
-          {sidebarCollapsed && currentView === 'map' && (
-            <button
-              onClick={() => {
-                setSidebarMode('list');
-                setSidebarCollapsed(false);
-              }}
-              className={`sm:hidden fixed ${selectedVessel ? 'bottom-[calc(126px+env(safe-area-inset-bottom))]' : 'bottom-[max(1rem,env(safe-area-inset-bottom))]'} left-2.5 z-[25] bg-[#111317]/95 text-white border border-gray-700 px-3.5 py-2 rounded-full shadow-xl text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition-all touch-manipulation`}
-            >
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Fleet ({vessels.length.toLocaleString()})</span>
-            </button>
-          )}
-        </main>
-      </div>
+      {!scene && (
+        <>
+          <div className="tools">
+            {mobile && <StatusMenu {...status} compact />}
+            <ChartMenu base={base} onBase={setBase} layers={chartLayers} onLayers={setChartLayers} units={depthUnit} onUnits={setDepthUnit} />
+            <AlertsMenu alerts={alerts} onPick={(a) => {
+              const v = vessels.find((s) => String(s.mmsi) === String(a.mmsi));
+              if (v) select(v);
+              else setToast({ id: Date.now(), text: `${a.vessel} is no longer in range` });
+            }} />
+            <NightButton dark={dark} onToggle={toggleDark} />
+          </div>
+          <ShipKey counts={counts} kinds={kinds} onKinds={setKinds} maxAge={maxAge} onMaxAge={setMaxAge} dark={dark} open={mobile || keyOpen} onOpen={setKeyOpen} />
+        </>
+      )}
+      <Toast toast={toast} onDone={() => setToast(null)} />
     </div>
   );
 }

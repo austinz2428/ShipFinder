@@ -2,19 +2,25 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="theme-color" content="#111317" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ff4d15'><polygon points='12,2 22,21 12,17 2,21'/></svg>" />
-    <title>ShipFinder 3D Fairway</title>
+    <meta name="theme-color" content="#fbfcfb" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%237accf7'><path d='M12 1 18 9V23H6V9Z'/></svg>" />
+    <title>ShipFinder</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
+    <script>
+      // Set the palette before first paint so night users never see a white flash.
+      try {
+        var d = localStorage.getItem('shipfinder_dark_mode');
+        if (d === null ? matchMedia('(prefers-color-scheme: dark)').matches : JSON.parse(d)) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    </script>
   </head>
-  <body class="bg-[#e9eaec] text-[#111317] antialiased select-none overflow-hidden m-0 p-0 font-sans h-[100dvh] w-full min-h-[100dvh] max-h-[100dvh]">
-    <div id="root" class="w-full h-full min-h-[100dvh] max-h-[100dvh] overflow-hidden flex flex-col"></div>
+  <body>
+    <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

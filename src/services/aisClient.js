@@ -284,7 +284,7 @@ class AISClientService {
     for (const url of sources) {
       try {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timeoutId = controller ? setTimeout(() => controller.abort(), 3500) : null;
+        const timeoutId = controller ? setTimeout(() => controller.abort(), this.isLocalHost() ? 12000 : 3500) : null;
         const res = await fetch(`${url}?_t=${Date.now()}`, { signal: controller ? controller.signal : undefined });
         if (timeoutId) clearTimeout(timeoutId);
 

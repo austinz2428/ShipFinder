@@ -97,7 +97,7 @@ export async function fetchVesselTrack24h(mmsi, signal) {
       if (sVal < sogMin) sogMin = sVal;
       if (sVal > sogMax) sogMax = sVal;
       if (Number.isFinite(tMs)) {
-        series.push({ ts: tMs, sog: sVal, segIdx });
+        series.push({ ts: tMs, sog: sVal, segIdx, lat, lon });
       }
     }
   }
