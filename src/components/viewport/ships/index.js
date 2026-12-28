@@ -161,6 +161,8 @@ export function buildShip(v, { dark = false, lite = false, swing = 0 } = {}) {
     group: root, key, ride, label: MODELS[key][0], iso, L, B, T: dims.T, height: height + ride,
     eye: (([x, y, z]) => [x, y + ride, z])(k.eye || [0, height * 0.7, -L * 0.2]),
     bowZ: hull.zBow(0), sternZ: hull.zStern(0),
+    // For making lines fast: the hull and a tug's towing points, in the frame of `deck`, which moves with the swell
+    hull, deck: ship, tow: spec.tow || null,
     /** Animates smoke, flag and radar. `time` in seconds. */
     update(time, dt, { underway: moving, speed }) {
       smoke?.update(time, { underway: moving, speed });

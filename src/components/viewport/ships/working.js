@@ -63,7 +63,12 @@ export function tug(k, { L, B, T, tower = 0, c: given }) {
   k.box('paint', DARK, 0.6 * s, 1.5 * s, 0.6 * s, 0, D, L * 0.3);
   k.cyl('paint', DARK, 0.12 * s, 0.12 * s, 2.2 * s, 1.1 * s, D + 1.35 * s, L * 0.3, { rz: Math.PI / 2, seg: 8 });
   for (const sd of [-1, 1]) bitts(k, sd * B * 0.34, D, L * 0.38, 0.6 * s);
-  return { hull, nameH: [D * 0.9 + 0.5 * s, D * 0.9 + 1.25 * s], nameZ: 0.17 };
+  const zb = hull.zBow(hull.topY(-L / 2)), zt = hull.zStern(hull.topY(L / 2));
+  const tow = {
+    bow: { bitt: [0, hull.deckY(-L * 0.43) + 1.6 * s, -L * 0.43], rail: [0, hull.topY(-L / 2) + 0.12, zb - 0.1] },
+    stern: { bitt: [0, D + 1.35 * s, L * 0.3], rail: [0, hull.topY(L / 2) + 0.12, zt + 0.1] },
+  };
+  return { hull, tow, nameH: [D * 0.9 + 0.5 * s, D * 0.9 + 1.25 * s], nameZ: 0.17 };
 }
 
 export function supply(k, { L, B, T }) {

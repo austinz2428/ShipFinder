@@ -15,6 +15,7 @@ import { createSky, createHarbourWater } from './water';
 import { LANDMARKS, buildStructures } from './structures';
 import { buildCranes, quayYards } from './cranes';
 import { createWakes } from './wakes';
+import { createTowlines } from './towlines';
 import { loadWinter } from './winter';
 import { onGreatLakes } from '../../../utils/ports';
 
@@ -225,7 +226,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
     // Only over ground: a boom doesn't unload into the water
     if (port.isWater(s.x + lx * c + lz * n, s.z - lx * n + lz * c) === false) s.swing = a;
   };
-  const fleet = new Map();
+  const fleet = new Map(), towlines = createTowlines(scene, port.isWater);
   let wanted = [], settled = false, star = null;
   const refresh = () => {
     wanted = slots();
@@ -407,7 +408,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
       sc.updateProjectionMatrix();
     }
 
-    if (now - lastRefresh > 2000) { lastRefresh = now; refresh(); }
+    if (now - lastRefresh > 2000) { lastRefresh = now; refresh(); towlines.pair(fleet); }
     if (n % 3 === 0) buildNext();
     fleet.forEach((f) => {
       const g = f.ship.group, k = 1 - Math.exp(-dt * 1.5), s = f.slot;
@@ -417,6 +418,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
       g.rotation.y += (((s.rot - g.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k;
       f.ship.update(time, dt, { underway: !s.still, speed: speedOf(s.v) || 0 });
     });
+    towlines.update(fleet, camera, dt);
     structures.spin(dt);
     structures.ore.update(dt, calm || !settled);
     structures.locks.update(dt, calm || !settled);
@@ -444,7 +446,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
 
   const caster = new THREE.Raycaster();
   return {
-    port, ashore, moved, scene, camera, slots, winter, wakes, structures, controls, ground, cranes, renderer,
+    port, ashore, moved, scene, camera, slots, winter, wakes, towlines, structures, controls, ground, cranes, renderer,
     pick(x, y) {
       caster.setFromCamera(new THREE.Vector2((x / size.w) * 2 - 1, 1 - (y / size.h) * 2), camera);
       let best = null, min = Infinity;
@@ -479,6 +481,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
       trees.dispose();
       compass.dispose();
       wakes.dispose();
+      towlines.dispose();
       ink.dispose();
       cranes.dispose();
       water.dispose();

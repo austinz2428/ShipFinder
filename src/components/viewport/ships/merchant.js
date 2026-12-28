@@ -516,6 +516,14 @@ export function tugBarge(k, { L, B, T, v, swing = 0 }) {
   });
   const t = k.at(0, 0, zt, () => tug(k, { L: tl, B: Math.min(B * 0.66, tl / 2.6), T: T * 0.8, tower: Math.max(2, D * 0.9), c: { hull: c.topside, house: WHITE, stack: c.stack } })).hull;
   if (k.eye) k.eye[2] += zt;
+  // Lines that hold her in the notch: two a side, from the tug's quarters up over the barge's stern rail to the bitts there
+  const ze = zb + bl / 2, yr = barge.topY(bl / 2);
+  for (const s of [-1, 1]) [[0.36, 0.84], [0.16, 0.74]].forEach(([from, to]) => {
+    const z = tl * from, y = t.topY(z), x = t.half(z, y), xb = barge.half(barge.zStern(yr), yr) * to;
+    bitts(k, s * (x - 0.8), t.deckY(z), zt + z, 0.6);
+    k.rope([[s * (x - 0.8), t.deckY(z) + 0.4, zt + z], [s * (x + 0.05), y + 0.1, zt + z], [s * xb, yr + 0.1, ze + 0.1]], { sag: 0.25 });
+    k.rope([[s * xb, yr + 0.1, ze + 0.1], [s * barge.half(bl / 2 - 3.2, yr) * 0.86, yr + 0.4, ze - 3.2]]);
+  });
   const aft = (z) => z > zt - tl / 2 + lap;
   const hull = {
     ...t, L, B, T,

@@ -186,6 +186,13 @@ export class Kit {
     }, this.lite ? 3 : seg, 1);
   }
 
+  /** Rope or wire through a run of points, hanging by `sag` metres between the last two. */
+  rope(points, { hex = 0xd8c48e, r = 0.07, sag = 0 } = {}) {
+    const run = points.slice(0, -1), a = run[run.length - 1], b = points[points.length - 1], n = sag ? (this.lite ? 4 : 10) : 1;
+    for (let i = 1; i <= n; i += 1) { const t = i / n; run.push([lerp(a[0], b[0], t), lerp(a[1], b[1], t) - sag * 4 * t * (1 - t), lerp(a[2], b[2], t)]); }
+    for (let i = 0; i < run.length - 1; i += 1) this.bar('paint', hex, run[i], run[i + 1], r, 6);
+  }
+
   ball(mat, hex, r, x, y, z, { sx = 1, sy = 1, sz = 1, seg = 14, half = false } = {}) {
     const n = this.lite ? 8 : seg;
     this.sheet(mat, hex, (u, v) => {
