@@ -4,7 +4,7 @@ import os
 import sys
 import websockets
 
-API_KEY = "REMOVED"
+API_KEY = os.environ["AISSTREAM_API_KEY"]
 
 async def main():
     print("Connecting to AISStream...")

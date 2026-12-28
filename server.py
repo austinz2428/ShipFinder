@@ -37,8 +37,7 @@ logger = logging.getLogger("AISServer")
 
 PORT = int(os.environ.get("PORT", "8080"))
 HOST = os.environ.get("HOST", "0.0.0.0")
-DEFAULT_API_KEY = "REMOVED"
-API_KEY = os.environ.get("AISSTREAM_API_KEY", "").strip() or DEFAULT_API_KEY
+API_KEY = os.environ.get("AISSTREAM_API_KEY", "").strip()
 AISSTREAM_URL = "wss://stream.aisstream.io/v0/stream"
 VESSELFINDER_API_KEY = os.environ.get("VESSELFINDER_API_KEY", "").strip()
 VESSELFINDER_POLL_SECONDS = int(os.environ.get("VESSELFINDER_POLL_SECONDS", "120"))
@@ -868,7 +867,7 @@ def create_app():
             asyncio.create_task(openwaters_ws_worker(OPENWATERS_GL_BOXES, "Great Lakes")),
             asyncio.create_task(batch_broadcast_worker()),
         ]
-        if ENABLE_LEGACY_AISSTREAM:
+        if ENABLE_LEGACY_AISSTREAM and API_KEY:
             logger.info("Legacy AISStream fallback enabled via ENABLE_LEGACY_AISSTREAM=1.")
             tasks.append(asyncio.create_task(aisstream_worker(SUBSCRIPTION_BOXES, "Global", fallback_boxes=GLOBAL_FALLBACK_BOXES)))
         if VESSELFINDER_API_KEY:
