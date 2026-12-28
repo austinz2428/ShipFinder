@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { aisClient } from './services/aisClient';
 import { fetchVesselTrack24h } from './utils/vesselTracks';
@@ -62,7 +62,13 @@ export default function App() {
   const units = depthUnit === 'm' ? 'm' : 'ft';
   const searchRef = useRef(null);
 
-  useEffect(() => { document.documentElement.classList.toggle('dark', dark); }, [dark]);
+  // Before paint, so the menus turn at once and never wait for the chart to redraw
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', dark);
+    // The browser's own toolbar follows too
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--paper').trim());
+  }, [dark]);
   useEffect(() => setCollapsed(mobile), [mobile]);
 
   const toggleDark = () => {

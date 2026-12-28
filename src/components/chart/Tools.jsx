@@ -15,7 +15,7 @@ export function ChartMenu({ base, onBase, layers, onLayers, units, onUnits }) {
           <div className="bases" role="group" aria-label="Chart type">
             {Object.entries(BASE_CHARTS).map(([key, b]) => (
               <button key={key} type="button" aria-pressed={base === key} onClick={() => onBase(key)}>
-                {b.url
+                <i className="preview" data-photo={key === 'satellite' || undefined}>{b.url
                   ? <img src={previewOf(key)} alt="" loading="lazy" />
                   : (
                     <svg viewBox="0 0 48 48" aria-hidden="true">
@@ -25,7 +25,7 @@ export function ChartMenu({ base, onBase, layers, onLayers, units, onUnits }) {
                       <circle cx="32" cy="32" r="7" fill="none" stroke="#0a699e" strokeWidth="1.5" />
                       <path d="M32 22V42M22 32H42" stroke="#0a699e" />
                     </svg>
-                  )}
+                  )}</i>
                 <span>{b.label}</span>
               </button>
             ))}

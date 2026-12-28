@@ -24,7 +24,10 @@
       // Set the palette before first paint so night users never see a white flash.
       try {
         var d = localStorage.getItem('shipfinder_dark_mode');
-        if (d === null ? matchMedia('(prefers-color-scheme: dark)').matches : JSON.parse(d)) document.documentElement.classList.add('dark');
+        if (d === null ? matchMedia('(prefers-color-scheme: dark)').matches : JSON.parse(d)) {
+          document.documentElement.classList.add('dark');
+          document.querySelector('meta[name=theme-color]').content = '#0e1a25';
+        }
       } catch (e) {}
     </script>
   </head>
