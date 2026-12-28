@@ -1,23 +1,37 @@
-# ShipFinder 3D Fairway
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" width="112" alt="ShipFinder logo">
+  </picture>
+</p>
 
-ShipFinder is a real-time maritime vessel tracking and 3D topographical visualization platform. It combines live global AIS vessel positions, a dedicated tracker for the Top 20 Great Lakes super-carriers, telemetry dossiers, and WebGL-powered 3D fairway simulations.
+<h1 align="center">ShipFinder</h1>
 
----
+ShipFinder tracks live ships on the Great Lakes and around the world, and shows each ship, port and the Soo Locks in illustrated 3D.
 
-## Live Demo
+**[Open ShipFinder](https://austinz2428.github.io/ShipFinder/)**
 
-- **Web Application**: [https://austinz2428.github.io/ShipFinder/](https://austinz2428.github.io/ShipFinder/)
-- **Live Cloud Relay**: [https://shipfinder-relay.onrender.com](https://shipfinder-relay.onrender.com)
+![The Soo Locks in 3D: the freighter Frontenac in the MacArthur Lock and the Paul R. Tregurtha waiting above, beside a panel listing ships in, approaching and through the locks](assets/soo-locks.jpg)
 
----
+<table>
+  <tr>
+    <td width="50%"><img src="assets/great-lakes-chart.jpg" alt="Nautical chart of the Great Lakes with live ships, and a list of the largest"></td>
+    <td width="50%"><img src="assets/duluth-port.jpg" alt="Duluth–Superior in 3D under snow, with the Defiance at the ore docks"></td>
+  </tr>
+  <tr>
+    <td>Live ships on a nautical chart</td>
+    <td>Duluth–Superior, with snow cover from recent weather</td>
+  </tr>
+</table>
 
 ## Key Features
 
-- **Global Fleet Tracking**: Interactive Leaflet map displaying commercial vessels worldwide with AIS updates, direction vectors, and navigation status.
-- **Top 20 Great Lakes Super-Carriers**: Dedicated fleet view tracking the largest Great Lakes freighters, from the 1,013 ft *Paul R. Tregurtha* to the *Sam Laud*.
-- **3D Topographical View**: Three.js WebGL viewport rendering vessels over procedural dot-matrix bathymetry and terrain contours, with distinct 3D models for cargo ships, tankers, yachts, tugs, and fishing trawlers.
-- **Picture-in-Picture GPS**: Real-time satellite and nautical map tracking synced to the selected vessel in 3D view.
-- **Telemetry Dossiers**: Vessel specifications including length overall, beam, draught, destination, ETA, and speed over ground.
+- **Live chart**: Ships worldwide on a nautical chart, colored by type, with search, saved ships and 24-hour tracks.
+- **Great Lakes**: Every ship reporting on the lakes and the Seaway, largest first.
+- **Ships in 3D**: Models matched to the type of ship, from thousand-foot lake freighters to Coast Guard cutters, shown where the ship really is.
+- **Ports**: 66 ports built from mapped coastlines, docks and buildings, with the ships that are in them now.
+- **Soo Locks**: Ships in the locks, on the way and passed through. The water rises and falls with them; its level is estimated, because ships don't report it.
+- **Ship details**: Size, draught, destination, arrival time, speed and nearby tides.
 - **Dual-Mode Data Pipeline**:
   - **Static CDN Cache**: Instant initial load (<400ms) from GitHub Pages CDN.
   - **Live WebSocket Relay**: Sub-second streaming updates powered by an aiohttp cloud backend.
@@ -30,8 +44,8 @@ ShipFinder is a real-time maritime vessel tracking and 3D topographical visualiz
 ShipFinder uses a hybrid architecture designed for reliability and instant loading:
 
 1. **Frontend (GitHub Pages)**: Static React/Vite SPA hosted on GitHub Pages CDN.
-2. **Background Ingest (GitHub Actions)**: Ingests live AISStream pings every 15 minutes to keep static fleet snapshots fresh.
-3. **Live Cloud Relay (Render)**: Python/aiohttp service (`server.py`) that maintains a persistent connection to AISStream.io and broadcasts live WebSocket deltas directly to connected browsers.
+2. **Background Ingest (GitHub Actions)**: Collects live Open Waters AIS positions about every 20 minutes to keep static fleet snapshots fresh.
+3. **Live Cloud Relay (Render)**: Python/aiohttp service (`server.py`) that collects positions from Open Waters AIS and broadcasts live WebSocket deltas directly to connected browsers.
 
 ---
 
@@ -53,7 +67,7 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ### 2. (Optional) Run the Backend Relay Locally
 
-To connect directly to AISStream locally:
+To run the live relay locally:
 
 ```bash
 pip install -r requirements.txt
@@ -72,8 +86,8 @@ The relay binds to `http://localhost:8080` (or `PORT` environment variable) and 
 ### GitHub Pages (Frontend)
 
 1. Navigate to **Settings** → **Pages** in your GitHub repository.
-2. Under **Build and deployment** → **Source**, select **GitHub Actions**.
-3. Push to `main` to trigger the build and deployment workflow (`.github/workflows/deploy.yml`).
+2. Under **Build and deployment** → **Source**, select **Deploy from a branch**, then `gh-pages` and `/ (root)`.
+3. Push to `main` to trigger the build and deployment workflow (`.github/workflows/deploy.yml`), which updates `gh-pages`.
 
 ### Cloud Relay (Backend)
 
@@ -82,8 +96,8 @@ The backend runs as a Python web service. A [`render.yaml`](render.yaml), [`Dock
 To deploy on Render:
 1. Create a new **Web Service** on [Render](https://dashboard.render.com/).
 2. Connect your repository.
-3. Set the environment variable:
-   - `AISSTREAM_API_KEY`: Your API key from [aisstream.io](https://aisstream.io).
+3. Optional environment variable:
+   - `OPENWATERS_API_KEY`: Your Open Waters API key, if you have one.
 4. Render will build and run `python server.py`.
 
 ---
@@ -92,5 +106,5 @@ To deploy on Render:
 
 - **Frontend**: React 18, Vite 4, Tailwind CSS, Lucide Icons
 - **3D Visualization**: Three.js (WebGL)
-- **Mapping**: Leaflet, OpenStreetMap, ESRI World Imagery
-- **Backend**: Python 3, aiohttp, websockets, AISStream API
+- **Mapping**: Leaflet, MapLibre GL, OpenStreetMap, Open Waters Seamap, Esri
+- **Backend**: Python 3, aiohttp, websockets, Open Waters AIS
