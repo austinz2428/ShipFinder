@@ -40,9 +40,11 @@ export function createCompass(dark) {
       root.visible = Boolean(ship);
       if (!ship) return;
       root.position.x = ship.x;
-      root.position.y = 0.9 + (ship.y || 0);
+      // Low over the water, so it doesn't cut across a small boat's deck
+      root.position.y = Math.min(0.9, Math.max(0.15, ship.L * 0.012)) + (ship.y || 0);
       root.position.z = ship.z;
-      const r = Math.max(45, ship.L * 0.85);
+      // Always in proportion to the vessel, from a pilot boat to a thousand-footer
+      const r = Math.max(5, ship.L * 0.85);
       root.scale.set(r, 1, r);
     },
     dispose() { own.forEach((o) => o.dispose()); },

@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { SURFACE, waves } from './surface';
+
+const ZENITH = 0xb7d0e2;
 
 /** How near the land is, softly: 0 on it, 1 well out, for foam and shallows along every quay and beach. */
 function shoreMap(port) {
@@ -25,82 +28,24 @@ function shoreMap(port) {
   return t;
 }
 
-/** Water laid on in washes: long brushed swells from deep blue to white, paling towards the horizon, with foam at the shore. */
-export function createHarbourWater(port, dark, horizon, haze, glow, ice = 0) {
+/** The water of the whole harbour. Its uniforms are shared with the patch each ship makes round itself. */
+export function createHarbourWater(port, { dark, horizon, haze, sunDir, glow, ice = 0 }) {
   const shore = shoreMap(port), c = (hex) => ({ value: new THREE.Color(hex) });
   const uniforms = {
-    uTime: { value: 0 }, uShore: { value: shore }, uBox: { value: new THREE.Vector4(...port.box) }, uHaze: { value: haze }, uHorizon: c(horizon),
-    uDeep: c(dark ? 0x10283d : 0x7f9db2), uMid: c(dark ? 0x173652 : 0xafc5d1), uPale: c(dark ? 0x234766 : 0xd3dfe5), uFoam: c(dark ? 0x55748c : 0xfbfdfd),
+    uTime: { value: 0 }, uDrift: { value: new THREE.Vector2() }, uSea: { value: port.open ? 1.15 : 0.8 }, uShore: { value: shore }, uBox: { value: new THREE.Vector4(...port.box) }, uHaze: { value: haze }, uHorizon: c(horizon), uZenith: c(dark ? 0x0a1626 : ZENITH),
+    uDeep: c(dark ? 0x0a1c2b : 0x3f6a80), uShallow: c(dark ? 0x173449 : 0x86adb6), uCrest: c(dark ? 0x24506a : 0x8fbcc8), uFoam: c(dark ? 0x7f9cb2 : 0xfbfdfd),
+    uSun: { value: sunDir }, uGlint: c(dark ? 0x2a3a4c : 0xfff0d2), uWaves: { value: waves() },
+    uMirror: { value: null }, uMirrorAt: { value: new THREE.Matrix4() }, uMirrorOn: { value: 0 }, uPlane: { value: 0 },
     uIce: { value: ice }, uSheet: c(dark ? 0x6d8497 : 0xf1f5f6), uCrack: c(dark ? 0x2b455a : 0x9fb8c6),
     uLamps: { value: glow?.texture || null }, uLampBox: { value: glow?.box || new THREE.Vector4(0, 0, 1, 1) },
   };
+  const defines = glow ? { LAMPS: 1 } : {};
   const mat = new THREE.ShaderMaterial({
-    uniforms,
+    uniforms, defines,
     vertexShader: 'varying vec3 vP; void main() { vec4 p = modelMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
-    fragmentShader: `
-      uniform float uTime, uHaze, uIce;
-      uniform vec3 uSheet, uCrack, uDeep, uMid, uPale, uFoam, uHorizon;
-      uniform vec4 uBox, uLampBox;
-      uniform sampler2D uShore, uLamps;
-      varying vec3 vP;
-      vec2 hash(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453) * 2.0 - 1.0; }
-      float noise(vec2 p) {
-        vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(dot(hash(i), f), dot(hash(i + vec2(1, 0)), f - vec2(1, 0)), u.x),
-                   mix(dot(hash(i + vec2(0, 1)), f - vec2(0, 1)), dot(hash(i + vec2(1, 1)), f - vec2(1, 1)), u.x), u.y);
-      }
-      // Ice floes: distance to the edge of the nearest cell, and that cell's own number
-      vec3 floes(vec2 p) {
-        vec2 n = floor(p), f = fract(p); float a = 8.0, b = 8.0, id = 0.0;
-        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-          vec2 g = vec2(i, j), h = hash(n + g) * 0.5 + 0.5; float d = length(g + h * 0.86 - f);
-          if (d < a) { b = a; a = d; id = h.x; } else if (d < b) b = d;
-        }
-        return vec3(b - a, id, a);
-      }
-      // Brush strokes: noise drawn out along the crests, bent by a slower noise
-      float strokes(vec2 p, float size, float t) {
-        vec2 q = vec2(p.x * 0.94 + p.y * 0.34, -p.x * 0.34 + p.y * 0.94);
-        q.y += noise(q / (size * 9.0) + t * 0.03) * size * 3.4;
-        return noise(vec2(q.x / (size * 7.5), q.y / size + t * 0.16));
-      }
+    fragmentShader: `${SURFACE}
       void main() {
-        float d = length(cameraPosition - vP);
-        vec2 p = vP.xz;
-        float a = strokes(p, 15.0, uTime) * exp(-d / 5200.0), b = strokes(p + 71.0, 6.0, uTime * 1.5) * exp(-d / 1900.0), k = strokes(p - 33.0, 2.4, uTime * 2.2) * exp(-d / 600.0);
-        float v = a * 0.95 + b * 0.75 + k * 0.5 + noise(p / 900.0) * 0.35;
-        vec3 col = mix(uMid, uDeep, smoothstep(0.02, 0.42, v));
-        col = mix(col, uPale, smoothstep(0.02, -0.26, v));
-        col = mix(col, uFoam, smoothstep(-0.28, -0.46, v) * 0.9);
-        vec2 uv = (p - uBox.xy) / (uBox.zw - uBox.xy);
-        if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
-          float open = texture2D(uShore, uv).r;
-          col = mix(uPale, col, smoothstep(0.45, 0.95, open));
-          float edge = 0.56 + 0.3 * noise(p / 11.0 + uTime * 0.12) + 0.05 * sin(uTime * 0.7 + p.x * 0.05);
-          col = mix(uFoam, col, smoothstep(edge - 0.1, edge + 0.04, open));
-        }
-        if (uIce > 0.01) {
-          float shoreward = 0.0;
-          if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) shoreward = 1.0 - smoothstep(0.5, 1.0, texture2D(uShore, uv).r);
-          // Freezes from the banks out; open leads follow a slow noise
-          float lead = noise(p / 420.0) * 0.8 + noise(p / 130.0) * 0.35, cover = uIce * 1.25 - 0.5 + shoreward * uIce * 1.1;
-          float firm = smoothstep(-0.05, 0.12, cover - lead * 0.9);
-          vec2 q = p + vec2(noise(p / 19.0), noise(p / 19.0 + 9.0)) * 7.0;
-          vec3 big = floes(q / 46.0), small = floes(q / 13.0);
-          float near = exp(-d / 2600.0), gap = mix(0.10, 0.02, firm);
-          float plate = mix(1.0, smoothstep(gap, gap + 0.07, big.x), near) * mix(1.0, smoothstep(gap * 1.4, gap * 1.4 + 0.12, small.x) * 0.55 + 0.45, exp(-d / 900.0) * (1.0 - firm * 0.7));
-          // Thinner cover breaks into separate floes
-          plate *= mix(step(big.y, 0.25 + uIce * 0.9), 1.0, firm);
-          vec3 sheet = mix(uSheet, uCrack, (0.10 + 0.22 * big.y) * 0.7 + noise(p / 38.0) * 0.12);
-          float laid = smoothstep(-0.32, 0.0, cover - lead * 0.9);
-          col = mix(col, mix(uCrack, sheet, plate), laid * mix(0.92, 1.0, firm) * mix(plate, 1.0, firm));
-        }
-        ${glow ? `
-        vec2 away = normalize(p - cameraPosition.xz), at = p + vec2(b, k) * 40.0;
-        float lamp = 0.0;
-        for (int i = 0; i < 5; i++) lamp += texture2D(uLamps, (at + away * float(i) * 45.0 - uLampBox.xy) / (uLampBox.zw - uLampBox.xy)).r;
-        col += vec3(1.0, 0.7, 0.38) * lamp * 0.035 * (0.6 + b * 2.0);` : ''}
-        gl_FragColor = vec4(mix(col, uHorizon, 1.0 - exp(-pow(d * uHaze, 2.0))), 1.0);
+        gl_FragColor = vec4(shade(vec2(0.0), 0.0, 1.0, 0.0, 0.0, vP.xz - uDrift), 1.0);
         #include <colorspace_fragment>
       }`,
   });
@@ -114,13 +59,13 @@ export function createHarbourWater(port, dark, horizon, haze, glow, ice = 0) {
   mesh.frustumCulled = false;
   const raised = port.levels.geometry(), upper = raised && new THREE.Mesh(raised, mat);
   if (upper) upper.frustumCulled = false;
-  return { mesh, upper, uniforms, dispose() { shore.dispose(); raised?.dispose(); mesh.geometry.dispose(); mat.dispose(); } };
+  return { mesh, upper, uniforms, defines, dispose() { shore.dispose(); raised?.dispose(); mesh.geometry.dispose(); mat.dispose(); } };
 }
 
 export function createSky(dark, sunDir, horizon) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, depthTest: false,
-    uniforms: { uSun: { value: sunDir }, uH: { value: new THREE.Color(horizon) }, uZ: { value: new THREE.Color(dark ? 0x0a1626 : 0xb7d0e2) } },
+    uniforms: { uSun: { value: sunDir }, uH: { value: new THREE.Color(horizon) }, uZ: { value: new THREE.Color(dark ? 0x0a1626 : ZENITH) } },
     vertexShader: 'varying vec3 vD; void main() { vD = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
     fragmentShader: `
       uniform vec3 uSun, uH, uZ;

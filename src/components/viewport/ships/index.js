@@ -154,17 +154,28 @@ export function buildShip(v, { dark = false, lite = false, swing = 0 } = {}) {
 
   const smoke = k.stacks.length ? createSmoke(k.stacks, { length: L, dark }) : null;
   if (smoke) ship.add(smoke.mesh);
+  // The shape the hull cuts in the water: half its width at even steps from stem to stern
+  const z0 = hull.zBow(-ride), z1 = hull.zStern(-ride);
+  const waterline = { z0, z1, half: Float32Array.from({ length: 24 }, (_, i) => clamp(hull.half(lerp(z0, z1, i / 23), -ride) || 0, 0, B / 2)) };
+  const phase = k.rand() * 20;
   const spinners = group.children.filter((c) => c.userData.spinSpeed);
   const height = new THREE.Box3().setFromObject(group).max.y;
 
   return {
-    group: root, key, ride, label: MODELS[key][0], iso, L, B, T: dims.T, height: height + ride,
+    group: root, waterline, key, ride, label: MODELS[key][0], iso, L, B, T: dims.T, height: height + ride,
     eye: (([x, y, z]) => [x, y + ride, z])(k.eye || [0, height * 0.7, -L * 0.2]),
     bowZ: hull.zBow(0), sternZ: hull.zStern(0),
     // For making lines fast: the hull and a tug's towing points, in the frame of `deck`, which moves with the swell
     hull, deck: ship, tow: spec.tow || null,
-    /** Animates smoke, flag and radar. `time` in seconds. */
-    update(time, dt, { underway: moving, speed }) {
+    /** Animates smoke, flag and radar, and how she rides the water (not when `calm`). `time` in seconds. */
+    update(time, dt, { underway: moving, speed, calm }) {
+      if (!calm) {
+        // Big hulls barely stir; a launch is never still
+        const t = time + phase, lively = (moving ? 1 : 0.45) * (9 / (9 + B)), pace = 2.6 / Math.sqrt(1 + B / 6);
+        ship.position.y = ride + Math.sin(t * pace * 0.8) * 0.12 * lively;
+        ship.rotation.z = Math.sin(t * pace) * 0.028 * lively;
+        ship.rotation.x = Math.sin(t * pace * 0.63 + 1) * 0.35 * lively / Math.max(20, L);
+      }
       smoke?.update(time, { underway: moving, speed });
       spinners.forEach((s) => { s.rotation.y += dt * s.userData.spinSpeed; });
       if (!flag || lite) return;

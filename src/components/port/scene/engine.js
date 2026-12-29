@@ -4,7 +4,7 @@ import { createSkyEnvironment } from '../../viewport/ships/sea';
 import { buildShip, rideHeight, shipDimensions, shipModelKey } from '../../viewport/ships';
 import { createShipCamera } from '../../viewport/ships/camera';
 import { getAntennaLocalXZ } from '../../viewport/ships/nearby';
-import { isGreatLakesVessel, isMooredVessel } from '../../../utils/vesselFilters';
+import { getVesselTimestampMs, isGreatLakesVessel, isMooredVessel } from '../../../utils/vesselFilters';
 import { headingOf, speedOf } from '../../../utils/ship';
 import { flood, loadPlace, loadPort, shoreFinder } from './data';
 import { QUAY, createGround, groundKinds, loadRelief } from './ground';
@@ -16,6 +16,7 @@ import { LANDMARKS, buildStructures } from './structures';
 import { buildCranes, quayYards } from './cranes';
 import { createWakes } from './wakes';
 import { createTowlines } from './towlines';
+import { createMirror } from './surface';
 import { loadWinter } from './winter';
 import { onGreatLakes } from '../../../utils/ports';
 
@@ -168,7 +169,8 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
   sun.shadow.normalBias = 0.6;
   scene.add(sun, sun.target, new THREE.HemisphereLight(dark ? 0x7d97b8 : 0xf4f8fc, dark ? 0x222e3c : 0xe2e4de, dark ? 1.6 : 1.95));
 
-  const sky = createSky(dark, sunDir, horizon), glow = dark ? lampMap(port) : null, water = createHarbourWater(port, dark, horizon, haze, glow, winter.ice);
+  const sky = createSky(dark, sunDir, horizon), glow = dark ? lampMap(port) : null, water = createHarbourWater(port, { dark, horizon, haze, sunDir, glow, ice: winter.ice });
+  const mirror = createMirror(renderer, scene, water.uniforms, { mobile });
   scene.add(sky.mesh, water.mesh);
   if (water.upper) scene.add(water.upper);
   let ready = false;
@@ -187,6 +189,10 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
   const cranes = buildCranes(port, relief, shoreAt, slots().filter((s) => s.still && s.L > 90), { kindAt, dark });
   const trees = createTrees(port, relief, kindAt, { dark, limit: mobile ? 6000 : 16000, snow: winter.snow, bare: winter.bare }), compass = createCompass(dark);
   scene.add(structures.root, cranes.root, trees.root, compass.root);
+  // What the water mirrors, and the lights that fall on it there
+  const mirrored = (o) => o.traverse((c) => c.layers.enable(1));
+  scene.traverse((o) => { if (o.isLight) o.layers.enable(1); });
+  if (!mobile) [structures.root, cranes.root].forEach(mirrored);
 
   // Work lights: every crane at night, red obstruction lights on the tall things
   if (dark) {
@@ -210,7 +216,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
   }
 
   /* ---- Ships ---- */
-  const wakes = createWakes(scene, { dark, ice: winter.ice });
+  const wakes = createWakes(scene, water, { mobile, levelAt: port.levels.drop ? seaAt : null });
   /** What a lake freighter alongside is doing, as far as her berth and draught suggest it. */
   const atWork = (s) => {
     s.swing = 0;
@@ -252,7 +258,37 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
     ship.group.position.set(s.x, seaAt(s.x, s.z), s.z);
     ship.group.rotation.y = s.rot;
     fleet.set(String(s.v.mmsi), { ship, slot: s });
+    mirrored(ship.group);
     scene.add(ship.group);
+  };
+
+  /**
+   * Reports come minutes apart, so between them a ship under way holds her speed and heading, and a new one draws her
+   * gently back into line. She stops short of land; the ship being looked at then has the water run past her instead.
+   */
+  const sail = (f, dt) => {
+    const g = f.ship.group, s = f.slot, U = (speedOf(s.v) || 0) * 0.5144, a = -Math.sin(g.rotation.y), b = -Math.cos(g.rotation.y);
+    const dx = s.x - g.position.x, dz = s.z - g.position.z, off = Math.hypot(dx, dz), lead = -(dx * a + dz * b);
+    // Far out of place: a late report, so start again from it
+    if (off > U * (f === star ? 720 : 300) + s.L + 200) { g.position.x = s.x; g.position.z = s.z; return; }
+    if (n % 15 === 0 || f.clear === undefined) {
+      const reach = s.L / 2 + 25 + U * 8, w = s.B / 2;
+      f.clear = lead < U * (f === star ? 600 : 240) && Math.hypot(g.position.x, g.position.z) < 4800
+        && [0.4, 0.7, 1].every((k) => [-w, 0, w].every((o) => port.isWater(g.position.x + a * reach * k - b * o, g.position.z + b * reach * k + a * o) !== false));
+    }
+    f.way = (f.way ?? 1) + ((f.clear ? 1 : 0) - (f.way ?? 1)) * Math.min(1, dt * 0.7);
+    g.position.x += a * U * f.way * dt;
+    g.position.z += b * U * f.way * dt;
+    // The reported place keeps pace for two minutes after each report; later it stands still and is no guide
+    if (off > 0.5 && (f.clear || lead > 0) && Date.now() - (getVesselTimestampMs(s.v) || 0) < 115000) {
+      const pull = Math.min(off, Math.max(0.3, U * 0.25) * Math.min(1, off / 20) * dt) / off;
+      g.position.x += dx * pull;
+      g.position.z += dz * pull;
+    }
+    if (f === star) {
+      water.uniforms.uDrift.value.x -= a * U * (1 - f.way) * dt;
+      water.uniforms.uDrift.value.y -= b * U * (1 - f.way) * dt;
+    }
   };
 
   /* ---- Camera ---- */
@@ -354,6 +390,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
 
   /* ---- Loop ---- */
   const v3 = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
+  const pace = calm ? 0.3 : 1; // water barely moves for those who asked for less motion
   let raf = 0, last = performance.now(), n = 0, arrived = calm || Boolean(hero), lastRefresh = last;
   const project = (x, y, z) => {
     v3.set(x, y, z).project(camera);
@@ -389,7 +426,8 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
     } else controls.update();
     controls.target.x = clamp(controls.target.x, -7000, 7000);
     controls.target.z = clamp(controls.target.z, -7000, 7000);
-    camera.position.y = Math.max(camera.position.y, relief.height(camera.position.x, camera.position.z) + (hero ? 2 : 6));
+    const { x: cx, z: cz } = camera.position;
+    camera.position.y = Math.max(camera.position.y, hero && port.isWater(cx, cz) ? seaAt(cx, cz) + 1.6 : relief.height(cx, cz) + (hero ? 2 : 6));
     const dist = camera.position.distanceTo(controls.target);
     camera.near = hero ? (rig.view === 'bridge' ? 0.8 : clamp(dist * 0.02, 0.8, 60)) : clamp(dist * 0.02, 2, 60);
     camera.updateProjectionMatrix();
@@ -412,24 +450,28 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
     if (n % 3 === 0) buildNext();
     fleet.forEach((f) => {
       const g = f.ship.group, k = 1 - Math.exp(-dt * 1.5), s = f.slot;
-      g.position.x += (s.x - g.position.x) * k;
-      g.position.z += (s.z - g.position.z) * k;
+      if (!calm && !s.still && !s.locked && !s.ashore && (speedOf(s.v) || 0) > 1.2) sail(f, dt);
+      else {
+        g.position.x += (s.x - g.position.x) * k;
+        g.position.z += (s.z - g.position.z) * k;
+      }
       g.position.y = seaAt(g.position.x, g.position.z);
       g.rotation.y += (((s.rot - g.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k;
-      f.ship.update(time, dt, { underway: !s.still, speed: speedOf(s.v) || 0 });
+      f.ship.update(time, dt, { underway: !s.still, speed: speedOf(s.v) || 0, calm });
     });
     towlines.update(fleet, camera, dt);
     structures.spin(dt);
     structures.ore.update(dt, calm || !settled);
     structures.locks.update(dt, calm || !settled);
     settled = true;
-    wakes.update([...fleet.entries()].map(([id, { ship, slot }]) => ({ id, x: ship.group.position.x, z: ship.group.position.z, y: ship.group.position.y, rot: ship.group.rotation.y, L: ship.L, B: ship.B, speed: slot.still ? 0 : speedOf(slot.v) || 0 })), time, dt);
+    wakes.update([...fleet.entries()].map(([id, { ship, slot }]) => ({ id, x: ship.group.position.x, z: ship.group.position.z, y: ship.group.position.y, rot: ship.group.rotation.y, line: ship.waterline, L: ship.L, B: ship.B, speed: slot.still ? 0 : speedOf(slot.v) || 0 })), dt * pace, camera);
     const host = hero ? star : fleet.get(ringed);
     compass.around(host ? { x: host.ship.group.position.x, z: host.ship.group.position.z, y: host.ship.group.position.y, L: host.slot.L } : null);
     trees.update(camera);
-    water.uniforms.uTime.value = time;
+    water.uniforms.uTime.value += dt * pace;
     water.mesh.position.set(camera.position.x, 0, camera.position.z);
     ground.update(camera, size.h * renderer.getPixelRatio());
+    mirror.render(camera, hero ? star.ship.group.position.y : seaAt(controls.target.x, controls.target.z), hero ? 1 : 1 - clamp((dist - 2200) / 1400, 0, 1));
     ink.render(scene, camera);
     if (n % 2 === 0) {
       onLabels({
@@ -446,7 +488,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
 
   const caster = new THREE.Raycaster();
   return {
-    port, ashore, moved, scene, camera, slots, winter, wakes, towlines, structures, controls, ground, cranes, renderer,
+    port, ashore, moved, scene, camera, slots, winter, wakes, towlines, water, structures, controls, ground, cranes, renderer,
     pick(x, y) {
       caster.setFromCamera(new THREE.Vector2((x / size.w) * 2 - 1, 1 - (y / size.h) * 2), camera);
       let best = null, min = Infinity;
@@ -461,7 +503,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
     goToShip(id) {
       const f = fleet.get(String(id));
       if (f) ringed = String(id);
-      if (f) fly(pose(f.slot.x, f.slot.z, clamp(f.slot.L * 2.6, 130, 900), current().azimuth, 0.32));
+      if (f) fly(pose(f.ship.group.position.x, f.ship.group.position.z, clamp(f.slot.L * 2.6, 130, 900), current().azimuth, 0.32));
     },
     home() { fly(home); },
     zoom(k) { const p = current(); fly({ ...p, dist: clamp(p.dist * k, 100, 9000) }, 420); },
@@ -484,6 +526,7 @@ export async function createPortScene({ info, canvas, dark, vessels, calm, mobil
       towlines.dispose();
       ink.dispose();
       cranes.dispose();
+      mirror.dispose();
       water.dispose();
       glow?.texture.dispose();
       sky.dispose();

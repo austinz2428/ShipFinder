@@ -58,7 +58,8 @@ export async function loadRelief(port) {
     return (raw[k] * (1 - f) + raw[k + 1] * f) * (1 - g) + (raw[k + w] * (1 - f) + raw[k + w + 1] * f) * g;
   };
   const edge = port.shore.flatMap((l) => l.filter((_, i) => i % 6 === 0)).map(([x, z]) => sample(x, z)).sort((a, b) => a - b);
-  const level = edge.length ? edge[Math.floor(edge.length * 0.12)] : 0;
+  // With no shore in sight the middle is open water; a lake's surface stands well above the sea
+  const level = edge.length ? edge[Math.floor(edge.length * 0.12)] : sample(0, 0);
   return { height: (x, z) => QUAY + port.levels.land(x, z) + Math.max(0, sample(x, z) - level - 7), cx, cy, R };
 }
 
