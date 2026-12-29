@@ -201,7 +201,7 @@ export function formatPosition(lat, lon) {
   return `${part(lat, 'N', 'S', 2)} ${part(wrapped, 'E', 'W', 3)}`;
 }
 
-export function buildReport(v, units) {
+export function buildReport(v, units, cargo) {
   const { length, beam, draught } = dimensionsOf(v);
   const lines = [
     v.name,
@@ -215,6 +215,7 @@ export function buildReport(v, units) {
     `Speed: ${speedOf(v) ?? 'Not reported'}${speedOf(v) !== null ? ' kn' : ''}`,
     `Heading: ${formatAngle(headingOf(v)) || 'Not reported'}`,
     `Destination: ${destinationOf(v) || 'Not reported'}`,
+    ...(cargo ? [`Cargo: ${cargo.text}${cargo.basis === 'estimate' ? ' (estimated)' : ''}`] : []),
     `Status: ${statusOf(v)}`,
     `Last signal: ${formatAge(ageMs(v))}`,
   ];

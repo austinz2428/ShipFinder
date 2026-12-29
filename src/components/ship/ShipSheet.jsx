@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bookmark, Box, Check, ChevronUp, Copy, LocateFixed } from 'lucide-react';
 import CompassDial from './CompassDial';
 import HullPlan from './HullPlan';
 import SpeedTrace from './SpeedTrace';
 import Tides from './Tides';
 import { getExternalPhotoLinks, lookupVerifiedShipPhoto } from '../../utils/vesselPhotos';
+import { cargoOf } from '../../utils/cargo';
 import { isGreatLakesVessel, isMooredVessel } from '../../utils/vesselFilters';
 import {
   ageMs, areaOf, buildReport, courseOf, destinationOf, etaOf, flagOf, formatAge, formatAngle, formatPosition,
@@ -54,6 +55,7 @@ export default function ShipSheet({ vessel, alert, saved, track, units, dark, co
   const dest = destinationOf(vessel);
   const eta = etaOf(vessel);
   const area = areaOf(vessel);
+  const cargo = useMemo(() => cargoOf(vessel, track.data?.sogStats.series), [vessel, track.data]);
   const age = ageMs(vessel);
   const freshwater = isGreatLakesVessel(vessel) && !String(vessel.lake || '').includes('St. Lawrence');
 
@@ -63,7 +65,7 @@ export default function ShipSheet({ vessel, alert, saved, track, units, dark, co
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(buildReport(vessel, units));
+      await navigator.clipboard.writeText(buildReport(vessel, units, track.status === 'loading' ? null : cargo));
       setCopied('Copied');
     } catch {
       setCopied('Copying was blocked by the browser');
@@ -122,7 +124,9 @@ export default function ShipSheet({ vessel, alert, saved, track, units, dark, co
               <Fact name="Arrives">{eta}</Fact>
               {!still && <Fact name="Status">{statusOf(vessel)}</Fact>}
               <Fact name="Position">{formatPosition(vessel.lat, vessel.lon)}</Fact>
+              {cargo && <Fact name="Cargo">{track.status === 'loading' ? <span className="quiet">Checking the last day’s track</span> : cargo.text}</Fact>}
             </dl>
+            {cargo && track.status !== 'loading' && <p className="fine">{cargo.basis === 'estimate' && 'Estimated. '}{cargo.why}</p>}
           </section>
 
           <section>
