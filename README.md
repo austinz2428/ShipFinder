@@ -26,7 +26,8 @@ ShipFinder tracks live ships on the Great Lakes and around the world, and shows 
 
 ## Key Features
 
-- **Live chart**: Ships worldwide on a nautical chart, colored by type, with search, saved ships and 24-hour tracks.
+- **Live chart**: Ships worldwide on a nautical chart, colored by type, with search, saved ships and filters for type, speed and flag.
+- **Route playback**: Play any ship's last 24 hours back on the chart, with its speed, its stops and the times it wasn't heard.
 - **Great Lakes**: Every ship reporting on the lakes and the Seaway, largest first.
 - **Ships in 3D**: Models matched to the type of ship, from thousand-foot lake freighters to Coast Guard cutters, shown where the ship really is.
 - **Ports**: 66 ports built from mapped coastlines, docks and buildings, with the ships that are in them now.
@@ -79,6 +80,15 @@ The relay binds to `http://localhost:8080` (or `PORT` environment variable) and 
 - `GET /api/vessels`: Fleet JSON
 - `GET /ws`: Real-time WebSocket stream
 
+### 3. Run the Tests
+
+```bash
+npx playwright install chromium   # once
+npm test
+```
+
+The tests build the site and use it in a real browser at desktop and phone sizes. They cover the filters, playback, ports and 3D view, and fail if anything on screen overlaps or the page logs an error. Every outside service is replaced by a stand-in, so they need no network and never touch the live feed. To rerun against the last build, set `SKIP_BUILD=1`.
+
 ---
 
 ## Deployment
@@ -87,7 +97,7 @@ The relay binds to `http://localhost:8080` (or `PORT` environment variable) and 
 
 1. Navigate to **Settings** → **Pages** in your GitHub repository.
 2. Under **Build and deployment** → **Source**, select **Deploy from a branch**, then `gh-pages` and `/ (root)`.
-3. Push to `main` to trigger the build and deployment workflow (`.github/workflows/deploy.yml`), which updates `gh-pages`.
+3. Push to `main` to trigger the build and deployment workflow (`.github/workflows/deploy.yml`), which updates `gh-pages`. A commit has to pass the tests before it is deployed.
 
 ### Cloud Relay (Backend)
 
@@ -107,4 +117,5 @@ To deploy on Render:
 - **Frontend**: React 18, Vite 4, Tailwind CSS, Lucide Icons
 - **3D Visualization**: Three.js (WebGL)
 - **Mapping**: Leaflet, MapLibre GL, OpenStreetMap, Open Waters Seamap, Esri
+- **Tests**: Playwright
 - **Backend**: Python 3, aiohttp, websockets, Open Waters AIS

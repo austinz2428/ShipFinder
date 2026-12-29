@@ -8,6 +8,10 @@ dist
 dist-ssr
 build
 
+# Test output
+test-results
+playwright-report
+
 # System & Editor files
 .DS_Store
 Thumbs.db
