@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortScene } from './scene/engine';
 import { createTagger } from './scene/tags';
 import ShipChrome from '../viewport/ShipChrome';
+import InsetChart from '../viewport/InsetChart';
 import ShipGlyph from '../ui/ShipGlyph';
 import { VIEWS } from '../viewport/ships/camera';
 
@@ -11,7 +12,7 @@ const placeName = (s) => (s.port.open ? 'open water' : s.port.near ? `near ${s.p
 const capital = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** One ship close up, in the drawn harbour it is in or, with a `live` port, in whatever lies around it. */
-export default function ShipInPort({ port, vessel, vessels, dark, mobile, showDrawer, onToggleDrawer, onClose, onShip, onMissing }) {
+export default function ShipInPort({ port, vessel, vessels, track, chartLayers, depthUnit, dark, mobile, showDrawer, onToggleDrawer, onClose, onShip, onMissing }) {
   const canvas = useRef(null);
   const tags = useRef(new Map());
   const api = useRef(null);
@@ -115,6 +116,7 @@ export default function ShipInPort({ port, vessel, vessels, dark, mobile, showDr
         note={state === 'ready' && [port.live ? capital(spot.where) : port.name, spot.trouble].filter(Boolean).join('. ')}
       />
       <p className="credit">© OpenStreetMap, OpenMapTiles.{estimated > 0 && ` ${estimated} ${estimated === 1 ? 'crane' : 'cranes'} estimated.`}{winter?.snow > 0 && ' Snow cover from Open-Meteo.'}{winter?.ice > 0.05 && ' Ice estimated from recent temperatures.'}</p>
+      <InsetChart vessel={vessel} vessels={vessels} track={track} chartLayers={chartLayers} depthUnit={depthUnit} dark={dark} mobile={mobile} onShip={onShip} onExpand={onClose} />
       {state === 'loading' && <div className="harbour-wait" role="status">Loading {port.name || 'the shoreline'}</div>}
     </section>
   );

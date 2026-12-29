@@ -62,6 +62,7 @@ export async function fetchVesselTrack24h(mmsi, signal) {
 
   const segments = [];
   const series = [];
+  const path = [];
   let currentSeg = [];
   let segIdx = 0;
   let distanceNm = 0;
@@ -91,7 +92,9 @@ export async function fetchVesselTrack24h(mmsi, signal) {
 
     const tMs = parseTimestampMs(rawTimes[i]);
     const sVal = rawSog[i] !== null && rawSog[i] !== undefined ? Number(rawSog[i]) : NaN;
-    if (Number.isFinite(sVal) && sVal >= 0 && sVal < 102) {
+    const heard = Number.isFinite(sVal) && sVal >= 0 && sVal < 102;
+    if (Number.isFinite(tMs)) path.push({ ts: tMs, lat, lon, sog: heard ? sVal : null, segIdx });
+    if (heard) {
       sogSum += sVal;
       sogCount += 1;
       if (sVal < sogMin) sogMin = sVal;
@@ -111,6 +114,7 @@ export async function fetchVesselTrack24h(mmsi, signal) {
   const result = {
     mmsi: key,
     segments,
+    path,
     points: coords.length,
     breakCount: breakSet.size,
     distanceNm,

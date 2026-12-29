@@ -3,26 +3,17 @@ import { ArrowLeft, FileText } from 'lucide-react';
 import { Segmented } from '../ui/controls';
 import { ageMs, formatAge, formatAngle, headingOf, speedOf, statusOf } from '../../utils/ship';
 import { isMooredVessel } from '../../utils/vesselFilters';
-import { resolveVesselFlagCode } from '../../utils/vesselBranding';
+import { countryName, flagCode } from '../../utils/flags';
 import { MODELS, shipModelKey } from './ships';
 import { unitOf } from './ships/fleet';
 import { VIEWS } from './ships/camera';
 import './ships/fairway.css';
 
-function countryName(iso) {
-  if (!iso) return null;
-  try {
-    return new Intl.DisplayNames(undefined, { type: 'region' }).of(iso.toUpperCase());
-  } catch {
-    return iso.toUpperCase();
-  }
-}
-
-/** The controls, name and inset chart around a ship in 3D, whatever scene it stands in. */
+/** The controls and name around a ship in 3D, whatever scene it stands in. */
 export default function ShipChrome({ vessel, view, onView, onClose, showDrawer, onToggleDrawer, note }) {
   const model = MODELS[shipModelKey(vessel)][0];
   const barge = unitOf(vessel)?.barge;
-  const country = countryName(resolveVesselFlagCode(vessel));
+  const country = countryName(flagCode(vessel));
   const moored = isMooredVessel(vessel), speed = speedOf(vessel);
   return (
     <>

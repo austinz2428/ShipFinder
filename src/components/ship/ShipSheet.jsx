@@ -41,7 +41,7 @@ function Fact({ name, children }) {
   return children ? <div><dt>{name}</dt><dd>{children}</dd></div> : null;
 }
 
-export default function ShipSheet({ vessel, alert, saved, track, units, dark, collapsed, onBack, onToggleSave, onCenter, onOpen3D, onScrub, onExpand, backTo = 'Ships' }) {
+export default function ShipSheet({ vessel, alert, saved, track, units, dark, collapsed, onBack, onToggleSave, onCenter, onOpen3D, onScrub, player, onPlay, onExpand, backTo = 'Ships' }) {
   const [copied, setCopied] = useState('');
   const [noPhoto, setNoPhoto] = useState(false);
   const title = useRef(null);
@@ -131,7 +131,7 @@ export default function ShipSheet({ vessel, alert, saved, track, units, dark, co
 
           <section>
             <h2>Last 24 hours</h2>
-            <SpeedTrace state={track} onScrub={onScrub} />
+            <SpeedTrace state={track} onScrub={onScrub} player={player} onPlay={onPlay} />
           </section>
 
           <section>

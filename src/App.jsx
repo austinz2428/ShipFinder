@@ -3,13 +3,16 @@ import { flushSync } from 'react-dom';
 import { aisClient } from './services/aisClient';
 import { fetchVesselTrack24h } from './utils/vesselTracks';
 import { isGreatLakesVessel } from './utils/vesselFilters';
-import { ageMs, shipKind } from './utils/ship';
+import { NO_FILTER, countInto, isFiltering } from './utils/filters';
+import { createPlayer } from './utils/playback';
+import { ageMs } from './utils/ship';
 import { DEFAULT_CHART_LAYER_VISIBILITY } from './utils/seamapStyle';
 import { portTraffic } from './utils/ports';
 import { PORTS } from './data/ports';
 import { REGION as SOO } from './utils/soo';
 import { useMediaQuery, usePersisted, useSampled } from './hooks';
 import ChartView from './components/chart/ChartView';
+import PlaybackBar from './components/chart/PlaybackBar';
 import ShipKey from './components/chart/ShipKey';
 import { AlertsMenu, ChartMenu, NightButton } from './components/chart/Tools';
 import Panel from './components/fleet/Panel';
@@ -38,6 +41,7 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [track, setTrack] = useState({ status: 'idle', data: null });
   const [scrub, setScrub] = useState(null);
+  const [player, setPlayer] = useState(null);
   const [bounds, setBounds] = useState(null);
   const [view3D, setView3D] = useState(false);
   const [portId, setPortId] = useState(null);
@@ -50,8 +54,7 @@ export default function App() {
   const mobile = useMediaQuery('(max-width: 719px)');
   const [collapsed, setCollapsed] = useState(mobile);
   const [scope, setScope] = useState('view');
-  const [kinds, setKinds] = useState(() => new Set());
-  const [maxAge, setMaxAge] = useState(0);
+  const [filter, setFilter] = useState(NO_FILTER);
   const [keyOpen, setKeyOpen] = usePersisted('shipfinder_key_open', true);
   const [base, setBase] = usePersisted('shipfinder_chart', 'seamap');
   const [chartLayers, setChartLayers] = usePersisted('shipfinder_chart_layers', DEFAULT_CHART_LAYER_VISIBILITY);
@@ -115,7 +118,7 @@ export default function App() {
   const sampled = useSampled(vessels, 5000, isEmpty);
   const { inView, lakes, lakesAll, counts, lakeTotal } = useMemo(() => {
     const now = Date.now();
-    const out = { inView: [], lakes: [], lakesAll: [], counts: {}, lakeTotal: 0 };
+    const out = { inView: [], lakes: [], lakesAll: [], counts: { kinds: {}, speeds: {}, flags: {} }, lakeTotal: 0 };
     const wide = bounds && bounds.east - bounds.west >= 360;
     for (const v of sampled) {
       const lake = isGreatLakesVessel(v);
@@ -123,18 +126,14 @@ export default function App() {
         out.lakeTotal++;
         out.lakesAll.push(v);
       }
-      if (maxAge && ageMs(v, now) > maxAge) continue;
-      const kind = shipKind(v);
-      const pass = !kinds.size || kinds.has(kind);
-      if (lake && pass) out.lakes.push(v);
-      if (!bounds || v.lat < bounds.south || v.lat > bounds.north) continue;
-      const lon = wide ? v.lon : bounds.west + ((((v.lon - bounds.west) % 360) + 360) % 360);
-      if (!wide && lon > bounds.east) continue;
-      out.counts[kind] = (out.counts[kind] || 0) + 1;
-      if (pass) out.inView.push(v);
+      if (filter.maxAge && ageMs(v, now) > filter.maxAge) continue;
+      const here = Boolean(bounds) && v.lat >= bounds.south && v.lat <= bounds.north && (wide || (((v.lon - bounds.west) % 360) + 360) % 360 <= bounds.east - bounds.west);
+      if (!countInto(out.counts, v, filter, here)) continue;
+      if (lake) out.lakes.push(v);
+      if (here) out.inView.push(v);
     }
     return out;
-  }, [sampled, bounds, kinds, maxAge]);
+  }, [sampled, bounds, filter]);
 
   const savedShips = useMemo(() => {
     if (!saved.length) return NONE;
@@ -177,6 +176,21 @@ export default function App() {
     setSelected(null);
   }, []);
 
+  // The route plays on the chart, so this leaves 3D and gets the phone's sheet out of the way
+  const play = () => {
+    if (player) {
+      player.toggle();
+      return;
+    }
+    setView3D(false);
+    setDetails3D(false);
+    if (mobile) setCollapsed(true);
+    setPlayer(createPlayer(track.data.path));
+  };
+  useEffect(() => () => player?.pause(), [player]);
+  useEffect(() => setPlayer(null), [selectedId]);
+  useEffect(() => { if (scene) setPlayer(null); }, [scene]);
+
   const isSaved = selected ? saved.some((s) => String(s.mmsi) === String(selected.mmsi)) : false;
   const toggleSave = () => {
     if (!isSaved) {
@@ -213,7 +227,8 @@ export default function App() {
         e.preventDefault();
         searchRef.current?.focus();
       } else if (e.key === 'Escape' && !typing) {
-        if (view3D) {
+        if (player) setPlayer(null);
+        else if (view3D) {
           setView3D(false);
           setDetails3D(false);
         } else if (portView) setPortView(false);
@@ -224,23 +239,20 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view3D, selected, portView, portsOpen, scene, soo3D]);
+  }, [view3D, selected, portView, portsOpen, scene, soo3D, player]);
 
   const insets = useMemo(() => (mobile
     ? { left: 0, top: 112, bottom: selected || port ? 206 : 128 }
     : { left: collapsed ? 0 : 392, top: 0, bottom: 0 }), [mobile, collapsed, Boolean(selected || port)]);
   const alert = selected ? alerts.find((a) => String(a.mmsi) === String(selected.mmsi)) : null;
-  const clearFilters = useCallback(() => {
-    setKinds(new Set());
-    setMaxAge(0);
-  }, []);
+  const clearFilters = useCallback(() => setFilter(NO_FILTER), []);
   const status = { ...feed, total: vessels.length, lakes: lakeTotal };
   const showPanel = !portView && (!view3D || details3D);
 
   return (
     <div className="app" data-view={scene ? '3d' : 'chart'}>
       <ChartView
-        vessels={vessels} selected={selected} track={segments} scrub={scrub} kinds={kinds} maxAge={maxAge || Infinity}
+        vessels={vessels} selected={selected} track={segments} scrub={scrub} player={player} filter={filter}
         base={base} dark={dark} active={!scene} chartLayers={chartLayers} depthUnit={depthUnit} insets={insets}
         ports={traffic} port={selected ? null : sooOpen ? SAULT : port} portFocus={portFocus} onPort={pickPort} onSelect={select} onBounds={onBounds}
       />
@@ -249,7 +261,7 @@ export default function App() {
         <div className="scene">
           <Suspense fallback={<div className="scene-loading" role="status">Building the scene</div>}>
             <ShipView
-              vessel={selected} vessels={vessels} dark={dark} mobile={mobile}
+              vessel={selected} vessels={vessels} track={segments} chartLayers={chartLayers} depthUnit={depthUnit} dark={dark} mobile={mobile}
               onClose={() => { setView3D(false); setDetails3D(false); }}
               onToggleDrawer={() => { setDetails3D((d) => !d); setCollapsed(false); }}
               showDrawer={details3D} onShip={(v) => setSelected(withFocus(v))}
@@ -278,13 +290,13 @@ export default function App() {
         <Panel
           all={vessels} inView={inView} lakes={lakes} lakesAll={lakesAll} saved={savedShips} scope={scope} onScope={pickScope}
           selected={selected} onSelect={select} collapsed={collapsed} onCollapse={setCollapsed} mobile={mobile}
-          units={units} dark={dark} feed={status} filtered={kinds.size > 0 || maxAge > 0} onClearFilters={clearFilters} searchRef={searchRef}
+          units={units} dark={dark} feed={status} filtered={isFiltering(filter)} onClearFilters={clearFilters} searchRef={searchRef}
           traffic={traffic} port={port} center={center} onPort={pickPort}
           portProps={{ onOpen3D: () => setPortView(true), onCenter: () => { setPortFocus((n) => n + 1); if (mobile) setCollapsed(true); } }}
           sooProps={{ chart: sooChart, onOpen3D: () => setSooChart(false) }}
           shipProps={{
-            alert, saved: isSaved, track, onBack: deselect, onToggleSave: toggleSave, onScrub: setScrub,
-            onCenter: () => { setView3D(false); setSelected((v) => withFocus(v)); if (mobile) setCollapsed(true); },
+            alert, saved: isSaved, track, onBack: deselect, onToggleSave: toggleSave, onScrub: setScrub, player, onPlay: play,
+            onCenter: () => { setPlayer(null); setView3D(false); setSelected((v) => withFocus(v)); if (mobile) setCollapsed(true); },
             onOpen3D: () => { setView3D(true); setDetails3D(false); },
           }}
         />
@@ -302,7 +314,9 @@ export default function App() {
             }} />
             <NightButton dark={dark} onToggle={toggleDark} />
           </div>
-          <ShipKey counts={counts} kinds={kinds} onKinds={setKinds} maxAge={maxAge} onMaxAge={setMaxAge} dark={dark} open={mobile || keyOpen} onOpen={setKeyOpen} />
+          {player
+            ? <PlaybackBar player={player} name={selected.name || selected.mmsi} left={mobile || collapsed ? 0 : 384} onClose={() => setPlayer(null)} />
+            : <ShipKey counts={counts} filter={filter} onFilter={setFilter} dark={dark} open={mobile || keyOpen} onOpen={setKeyOpen} mobile={mobile} />}
         </>
       )}
       <Toast toast={toast} onDone={() => setToast(null)} />

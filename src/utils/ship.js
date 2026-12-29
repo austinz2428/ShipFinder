@@ -1,3 +1,4 @@
+import { countryName, flagCode } from './flags';
 import { getVesselTimestampMs, isMooredVessel } from './vesselFilters';
 
 // One source for ship kinds: chart markers, list glyphs and the key all read from here.
@@ -124,23 +125,10 @@ export function etaOf(v) {
   return `${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(date)}, ${m[3]}:${m[4]} UTC`;
 }
 
-let regionNames = null;
-try {
-  regionNames = new Intl.DisplayNames(undefined, { type: 'region' });
-} catch {
-  regionNames = null;
-}
-
 export function flagOf(v) {
+  const name = countryName(flagCode(v));
+  if (name) return name;
   const flag = String(v?.flag || '').trim();
-  const code = /^[A-Z]{2}$/i.test(flag) ? flag : null;
-  if (code && regionNames) {
-    try {
-      return regionNames.of(code.toUpperCase()) || flag;
-    } catch {
-      return flag;
-    }
-  }
   return !flag || /^(unknown|international)$/i.test(flag) ? null : flag;
 }
 

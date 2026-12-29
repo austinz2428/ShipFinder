@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PlayIcon } from '../chart/PlaybackBar';
+import { canPlay, pastSpeed, playWord, usePlayer } from '../../utils/playback';
 
 const W = 332;
 const H = 92;
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-/** Speed over the last day. Scrubbing it moves a marker along the ship's track on the chart. */
-export default function SpeedTrace({ state, onScrub }) {
+/** Speed over the last day. Scrubbing it moves a marker along the ship's track on the chart, or winds playback to that time. */
+export default function SpeedTrace({ state, onScrub, player, onPlay }) {
   const [at, setAt] = useState(null);
   const svg = useRef(null);
+  const clock = usePlayer(player);
   const { status, data } = state;
   const series = data?.sogStats?.series;
 
@@ -51,30 +54,44 @@ export default function SpeedTrace({ state, onScrub }) {
   const top = data.sogStats?.max;
   if (series?.length && top !== null && top < 0.5 && data.distanceNm < 0.5) return <p className="quiet">Hasn't moved.</p>;
 
-  const pt = at === null ? null : series[at];
+  const past = player?.sample();
+  const pt = past || (at === null ? null : series[at]);
+  const last = series?.[series.length - 1];
   const { avg, max } = data.sogStats;
-  const onPointer = (e) => {
+  const onPointer = (e, down) => {
     const r = svg.current.getBoundingClientRect();
     const t = m.t0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * m.span;
+    if (player) {
+      if (down) player.pause();
+      if (down || e.buttons) player.seek(t);
+      return;
+    }
     let best = 0;
     series.forEach((s, i) => { if (Math.abs(s.ts - t) < Math.abs(series[best].ts - t)) best = i; });
     if (best !== at) move(best);
   };
   const onKeyDown = (e) => {
+    if (player) {
+      const steps = { ArrowLeft: -6e5, ArrowDown: -6e5, ArrowRight: 6e5, ArrowUp: 6e5, PageDown: -36e5, PageUp: 36e5, Home: -m.span, End: m.span };
+      if (!(e.key in steps)) return;
+      e.preventDefault();
+      player.seek(clock.t + steps[e.key]);
+      return;
+    }
     const now = at ?? series.length - 1;
     const big = Math.max(1, Math.round(series.length / 10));
-    const last = series.length - 1;
-    const moves = { ArrowLeft: now - 1, ArrowDown: now - 1, ArrowRight: now + 1, ArrowUp: now + 1, PageDown: now - big, PageUp: now + big, Home: 0, End: last };
+    const end = series.length - 1;
+    const moves = { ArrowLeft: now - 1, ArrowDown: now - 1, ArrowRight: now + 1, ArrowUp: now + 1, PageDown: now - big, PageUp: now + big, Home: 0, End: end };
     if (!(e.key in moves)) return;
     e.preventDefault();
-    move(Math.max(0, Math.min(last, moves[e.key])));
+    move(Math.max(0, Math.min(end, moves[e.key])));
   };
 
   return (
     <div className="trace">
       <p className="trace-readout" data-live={pt ? '' : undefined}>
         {pt
-          ? <><b>{pt.sog.toFixed(1)} kn</b> <span>at {dayFmt.format(pt.ts)}</span></>
+          ? <><b>{past ? pastSpeed(past) : `${pt.sog.toFixed(1)} kn`}</b> <span>at {dayFmt.format(pt.ts)}</span></>
           : <><b>{data.distanceNm.toFixed(data.distanceNm < 10 ? 1 : 0)} nm</b> <span>travelled{avg !== null ? `, averaging ${avg.toFixed(1)} kn with a top speed of ${max.toFixed(1)}` : ''}</span></>}
       </p>
       {m && (
@@ -85,15 +102,15 @@ export default function SpeedTrace({ state, onScrub }) {
             tabIndex={0}
             aria-label="Speed history"
             aria-valuemin={0}
-            aria-valuemax={series.length - 1}
-            aria-valuenow={at ?? series.length - 1}
-            aria-valuetext={`${(pt || series[series.length - 1]).sog.toFixed(1)} knots at ${dayFmt.format((pt || series[series.length - 1]).ts)}`}
-            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); onPointer(e); }}
-            onPointerMove={onPointer}
-            onPointerLeave={() => move(null)}
-            onPointerCancel={() => move(null)}
+            aria-valuemax={Math.round(m.span / 60000)}
+            aria-valuenow={Math.max(0, Math.round(((pt || last).ts - m.t0) / 60000))}
+            aria-valuetext={`${past ? pastSpeed(past) : `${(pt || last).sog.toFixed(1)} knots`} at ${dayFmt.format((pt || last).ts)}`}
+            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); onPointer(e, true); }}
+            onPointerMove={(e) => onPointer(e)}
+            onPointerLeave={() => !player && move(null)}
+            onPointerCancel={() => !player && move(null)}
             onKeyDown={onKeyDown}
-            onBlur={() => move(null)}
+            onBlur={() => !player && move(null)}
           >
             <svg ref={svg} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
               <line className="grid" x1="0" x2={W} y1={m.y(m.top / 2)} y2={m.y(m.top / 2)} />
@@ -103,12 +120,13 @@ export default function SpeedTrace({ state, onScrub }) {
             </svg>
             <span className="trace-scale" style={{ top: `${(m.y(m.top / 2) / H) * 100}%` }}>{m.top / 2} kn</span>
             {pt && (
-              <span className="trace-cursor" style={{ left: `${(m.x(pt.ts) / W) * 100}%` }}>
-                <i style={{ top: `${(m.y(pt.sog) / H) * 100}%` }} />
+              <span className="trace-cursor" style={{ left: `${Math.max(0, Math.min(1, m.x(pt.ts) / W)) * 100}%` }}>
+                {pt.sog !== null && <i style={{ top: `${(m.y(pt.sog) / H) * 100}%` }} />}
               </span>
             )}
           </div>
-          <div className="trace-axis"><span>{timeFmt.format(series[0].ts)}</span><span>{timeFmt.format(series[series.length - 1].ts)}</span></div>
+          <div className="trace-axis"><span>{timeFmt.format(series[0].ts)}</span><span>{timeFmt.format(last.ts)}</span></div>
+          {canPlay(data.path) && <button type="button" className="secondary trace-play" onClick={onPlay}><PlayIcon player={player} clock={clock} size={15} />{playWord(player, clock)}</button>}
         </>
       )}
     </div>

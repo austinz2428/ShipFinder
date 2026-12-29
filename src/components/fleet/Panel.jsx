@@ -211,7 +211,7 @@ export default function Panel({
                 {searching && deferred === query && <><h3>No ship matches “{query.trim()}”</h3><p>Try part of the name, or the nine-digit MMSI. Only ships heard recently can be found.</p></>}
                 {!searching && scope === 'saved' && <><h3>No saved ships</h3><p>Open a ship and choose the bookmark to keep it here.</p></>}
                 {!searching && scope !== 'saved' && (filtered
-                  ? <><h3>The key is hiding every ship here</h3><button type="button" className="secondary" onClick={onClearFilters}>Show all ships</button></>
+                  ? <><h3>The filters are hiding every ship here</h3><button type="button" className="secondary" onClick={onClearFilters}>Show all ships</button></>
                   : <><h3>No ships in this area</h3><p>Zoom out or drag the chart towards a coast.</p></>)}
               </div>
             )}

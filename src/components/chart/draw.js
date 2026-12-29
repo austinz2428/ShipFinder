@@ -1,4 +1,6 @@
 import { ageMs, courseOf, dimensionsOf, antennaOf, headingOf, kindColor, shipKind, speedOf } from '../../utils/ship';
+import { passes } from '../../utils/filters';
+import { pastTime } from '../../utils/playback';
 import { isMooredVessel } from '../../utils/vesselFilters';
 
 const FONT = 'Archivo, system-ui, sans-serif';
@@ -84,8 +86,69 @@ function drawTrack(ctx, project, segments, ship, at, c) {
   ctx.restore();
 }
 
+/** The whole route faintly, the part already sailed brightly, and the ship as it was at that moment. */
+function drawPast(ctx, project, v, player, metresPerPx, c, dark) {
+  const { path } = player, at = player.sample();
+  const trace = (upTo) => {
+    ctx.beginPath();
+    for (let i = 0; i <= upTo; i++) {
+      const [x, y] = project(path[i].lat, path[i].lon);
+      if (i && path[i].segIdx === path[i - 1].segIdx) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    }
+  };
+  const [x, y] = project(at.lat, at.lon);
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  trace(path.length - 1);
+  ctx.globalAlpha = 0.4;
+  ctx.strokeStyle = c.casing;
+  ctx.lineWidth = 3.4;
+  ctx.stroke();
+  ctx.strokeStyle = c.accent;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  trace(at.index);
+  if (!at.gap) ctx.lineTo(x, y);
+  ctx.strokeStyle = c.casing;
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.strokeStyle = c.accent;
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+
+  const { length, beam } = dimensionsOf(v);
+  const long = Math.max(26, length ? length / metresPerPx : 0);
+  const wide = Math.max(4.6, (beam || (length || 100) / 7) / metresPerPx / 2);
+  const r = Math.min(long / 2 + 8, 90);
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, 7);
+  ctx.strokeStyle = c.casing;
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = c.accent;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+  // Hollow while nothing was heard: it lay somewhere past here
+  ctx.translate(x, y);
+  ctx.rotate((at.course * Math.PI) / 180);
+  hullPath(ctx, wide, long / 2, long / 2);
+  ctx.fillStyle = at.gap ? c.paper : kindColor(shipKind(v), dark);
+  ctx.strokeStyle = at.gap ? c.ink : c.edge;
+  ctx.lineWidth = 1.3;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  label(ctx, pastTime(at.ts), x, y - r - 9, c, { size: 13, weight: 720 });
+}
+
 /**
  * Draws every ship and returns the ones on screen as hit targets.
+ * With a `player`, the chart steps back to show one ship's past: the others, which are where they are now, only as a trace.
  * `arrive` (0..1) sweeps ships in from west to east on first load; `lock` (0..1) closes the selection ring.
  */
 export function drawShips(ctx, map, W, H, o) {
@@ -103,9 +166,8 @@ export function drawShips(ctx, map, W, H, o) {
   let selectedItem = null;
   for (const v of o.vessels) {
     const isSelected = selectedId !== null && String(v.mmsi) === selectedId;
-    if (!isSelected && o.kinds.size && !o.kinds.has(shipKind(v))) continue;
+    if (!isSelected && !passes(v, o.filter, now)) continue;
     const age = ageMs(v, now);
-    if (!isSelected && age > o.maxAge) continue;
     let [x, y] = project(v.lat, v.lon);
     if (x < -40) x += Math.ceil((-40 - x) / world) * world;
     if (x > W + 40 || y < -40 || y > H + 40) continue;
@@ -120,7 +182,7 @@ export function drawShips(ctx, map, W, H, o) {
   }
   items.sort((a, b) => b.age - a.age);
 
-  if (selectedItem) {
+  if (selectedItem && !o.player) {
     const v = selectedItem.v;
     const segs = o.track?.length ? o.track : (v.track?.length > 1 ? [v.track] : []);
     if (segs.length) drawTrack(ctx, project, segs, v, [selectedItem.x, selectedItem.y], c);
@@ -193,14 +255,19 @@ export function drawShips(ctx, map, W, H, o) {
   for (const it of items) {
     let alpha = it.age <= HOUR ? 1 : it.age <= 6 * HOUR ? 0.7 : 0.45;
     if (o.arrive < 1) alpha *= Math.max(0, Math.min(1, (o.arrive * 1.35 - it.x / W) / 0.35));
+    if (o.player) alpha *= 0.28;
     if (alpha > 0) drawShip(it, alpha);
   }
   ctx.globalAlpha = 1;
+  if (o.player && selectedItem) {
+    drawPast(ctx, project, selectedItem.v, o.player, metresPerPx, c, o.dark);
+    return [];
+  }
 
   // Names appear once there is room for them, skipping any that would collide.
   if (zoom >= 11 && items.length < 400) {
     const placed = [];
-    if (selectedItem) {
+    if (selectedItem && !o.unnamed) {
       ctx.font = `720 13px ${FONT}`;
       const half = Math.max(24, ctx.measureText(selectedItem.v.name || '').width / 2 + 6);
       placed.push([selectedItem.x - half, selectedItem.y - 46, half * 2, 68]);
@@ -255,7 +322,7 @@ export function drawShips(ctx, map, W, H, o) {
     ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    label(ctx, v.name || String(v.mmsi), x, y - r - 11, c, { size: 13, weight: 720 });
+    if (!o.unnamed) label(ctx, v.name || String(v.mmsi), x, y - r - 11, c, { size: 13, weight: 720 });
     items.push(selectedItem);
   }
   return items;

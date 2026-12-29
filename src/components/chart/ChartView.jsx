@@ -50,7 +50,7 @@ function scaleBar(map) {
 }
 
 function ChartView({
-  vessels, selected, track, scrub, kinds, maxAge, base, dark, active,
+  vessels, selected, track, scrub, player, filter, base, dark, active,
   chartLayers, depthUnit, insets, ports, port, portFocus, onPort, onSelect, onDeselect, onBounds,
 }) {
   const holder = useRef(null);
@@ -66,7 +66,7 @@ function ChartView({
   const lock = useRef({ id: null, start: 0 });
   const raf = useRef(0);
   const p = useRef({});
-  p.current = { vessels, selected, track, scrub, kinds, maxAge, base, dark, active, chartLayers, depthUnit, insets, ports, port, onPort, onSelect, onDeselect, onBounds };
+  p.current = { vessels, selected, track, scrub, player, filter, base, dark, active, chartLayers, depthUnit, insets, ports, port, onPort, onSelect, onDeselect, onBounds };
 
   const [hover, setHover] = useState(null);
   const [seamark, setSeamark] = useState(null);
@@ -97,7 +97,7 @@ function ChartView({
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     hits.current = drawShips(ctx, map, W, H, { ...o, arrive, lock: locking });
-    portHits.current = o.ports ? drawPorts(ctx, map, W, H, o) : [];
+    portHits.current = o.ports && !o.player ? drawPorts(ctx, map, W, H, o) : [];
 
     if ((arrive < 1 && o.vessels.length) || locking < 1) {
       cancelAnimationFrame(raf.current);
@@ -258,13 +258,33 @@ function ChartView({
     if (gl?.isStyleLoaded?.()) syncChartOptions(gl);
   }, [chartLayers, depthUnit, base, syncChartOptions]);
 
-  useEffect(paint, [paint, vessels, selected, track, scrub, kinds, maxAge, dark, active, ports, port]);
+  useEffect(paint, [paint, vessels, selected, track, scrub, filter, dark, active, ports, port]);
+
+  // Playback starts from a view of the whole route and redraws on the player's clock, not the page's
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !player) return undefined;
+    setHover(null);
+    setSeamark(null);
+    const stop = player.subscribe(paint);
+    const { left = 0, top = 0, bottom = 0 } = p.current.insets;
+    const pad = { paddingTopLeft: [left + 36, top + 56], paddingBottomRight: [36, bottom + 116], maxZoom: 14 };
+    const box = L.latLngBounds(player.path.map((q) => [q.lat, q.lon]));
+    map.stop();
+    if (calm()) map.fitBounds(box, { ...pad, animate: false });
+    else map.flyToBounds(box, { ...pad, duration: 0.8, easeLinearity: 0.25 });
+    paint();
+    return () => {
+      stop();
+      requestAnimationFrame(paint);
+    };
+  }, [player, paint]);
 
   // Bring the chosen ship to the middle of the chart that the panel leaves visible.
   useEffect(() => {
     const map = mapRef.current;
     const v = p.current.selected;
-    if (!map || !v || !active) return;
+    if (!map || !v || !active || p.current.player) return;
     const zoom = Math.max(map.getZoom(), 11);
     const { left = 0, top = 0, bottom = 0 } = p.current.insets;
     const at = map.project([v.lat, v.lon], zoom).subtract([left / 2, (top - bottom) / 2]);
