@@ -9,7 +9,7 @@
 
 ShipFinder tracks live ships on the Great Lakes and around the world, and shows each ship, port and the Soo Locks in illustrated 3D.
 
-**[Open ShipFinder](https://austinz2428.github.io/ShipFinder/)**
+**[Open ShipFinder](https://shipfinder.pages.dev/)**
 
 ![The Soo Locks in 3D: the freighter Frontenac in the MacArthur Lock and the Paul R. Tregurtha waiting above, beside a panel listing ships in, approaching and through the locks](assets/soo-locks.jpg)
 
@@ -34,7 +34,7 @@ ShipFinder tracks live ships on the Great Lakes and around the world, and shows 
 - **Soo Locks**: Ships in the locks, on the way and passed through. The water rises and falls with them; its level is estimated, because ships don't report it.
 - **Ship details**: Size, draught, destination, arrival time, speed and nearby tides.
 - **Dual-Mode Data Pipeline**:
-  - **Static CDN Cache**: Instant initial load (<400ms) from GitHub Pages CDN.
+  - **Static CDN Cache**: Instant initial load (<400ms) from the GitHub Pages CDN.
   - **Live WebSocket Relay**: Sub-second streaming updates powered by an aiohttp cloud backend.
   - **Dead-Reckoning Engine**: Real-time nautical physics engine advancing underway vessels smoothly between AIS pings.
 
@@ -44,7 +44,7 @@ ShipFinder tracks live ships on the Great Lakes and around the world, and shows 
 
 ShipFinder uses a hybrid architecture designed for reliability and instant loading:
 
-1. **Frontend (GitHub Pages)**: Static React/Vite SPA hosted on GitHub Pages CDN.
+1. **Frontend (Cloudflare Pages)**: Static React/Vite SPA hosted on Cloudflare Pages, with a copy on GitHub Pages that also serves the ship snapshot.
 2. **Background Ingest (GitHub Actions)**: Collects live Open Waters AIS positions about every 20 minutes to keep static fleet snapshots fresh.
 3. **Live Cloud Relay (Render)**: Python/aiohttp service (`server.py`) that collects positions from Open Waters AIS and broadcasts live WebSocket deltas directly to connected browsers.
 
