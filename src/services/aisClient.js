@@ -278,8 +278,8 @@ class AISClientService {
 
     // Locally, prefer the live local relay first so dev never serves an old repo public/vessels.json
     const sources = this.isLocalHost() && httpBase
-      ? [`${httpBase}/api/vessels`, './vessels.json', './fleet_snapshot.json']
-      : ['./vessels.json', './fleet_snapshot.json', ...(httpBase ? [`${httpBase}/api/vessels`] : [])];
+      ? [`${httpBase}/api/vessels`, __SNAPSHOT_URL__, './fleet_snapshot.json']
+      : [__SNAPSHOT_URL__, './fleet_snapshot.json', ...(httpBase ? [`${httpBase}/api/vessels`] : [])];
 
     for (const url of sources) {
       try {
@@ -333,7 +333,7 @@ class AISClientService {
 
   async pollVessels() {
     try {
-      const res = await fetch(`./vessels.json?_t=${Date.now()}`);
+      const res = await fetch(`${__SNAPSHOT_URL__}?_t=${Date.now()}`);
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data) ? data : (data.vessels || []);

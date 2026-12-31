@@ -99,6 +99,13 @@ The tests build the site and use it in a real browser at desktop and phone sizes
 2. Under **Build and deployment** → **Source**, select **Deploy from a branch**, then `gh-pages` and `/ (root)`.
 3. Push to `main` to trigger the build and deployment workflow (`.github/workflows/deploy.yml`), which updates `gh-pages`. A commit has to pass the tests before it is deployed.
 
+### Cloudflare Pages (Frontend)
+
+1. In Cloudflare, create a Pages project from this repository, with `main` as the production branch.
+2. Set the build command to `npm run build` and the output directory to `dist`.
+
+Live positions still come from the GitHub Pages copy of `vessels.json`, which is over Cloudflare's 25 MiB file limit. Keep GitHub Pages running.
+
 ### Cloud Relay (Backend)
 
 The backend runs as a Python web service. A [`render.yaml`](render.yaml), [`Dockerfile`](Dockerfile), and [`Procfile`](Procfile) are included for 1-click or container deployment.
