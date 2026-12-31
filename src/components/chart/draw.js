@@ -49,7 +49,7 @@ function label(ctx, text, x, y, c, { size = 11, weight = 560, color = c.ink } = 
   ctx.fillText(text, x, y);
 }
 
-function drawTrack(ctx, project, segments, ship, at, c) {
+function drawTrack(ctx, project, segments, ship, at, c, past) {
   const trace = () => segments.forEach((seg, i) => {
     if (!Array.isArray(seg) || seg.length < 1) return;
     ctx.beginPath();
@@ -59,7 +59,7 @@ function drawTrack(ctx, project, segments, ship, at, c) {
       else ctx.moveTo(x, y);
     });
     const end = seg[seg.length - 1];
-    if (i === segments.length - 1 && Math.abs(end[0] - ship.lat) < 0.25 && Math.abs(end[1] - ship.lon) < 0.35) ctx.lineTo(at[0], at[1]);
+    if (!past && i === segments.length - 1 && Math.abs(end[0] - ship.lat) < 0.25 && Math.abs(end[1] - ship.lon) < 0.35) ctx.lineTo(at[0], at[1]);
     ctx.stroke();
   });
   ctx.save();
@@ -84,6 +84,34 @@ function drawTrack(ctx, project, segments, ship, at, c) {
     ctx.stroke();
   }
   ctx.restore();
+}
+
+const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+
+/** Where the ship was each time it was logged. */
+function drawSightings(ctx, project, sightings, c) {
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  sightings.forEach(({ seen, ship }) => {
+    if (!Number.isFinite(ship.lat) || !Number.isFinite(ship.lon)) return;
+    const [x, y] = project(ship.lat, ship.lon);
+    ctx.beginPath();
+    ctx.moveTo(x, y - 8);
+    ctx.lineTo(x + 8, y);
+    ctx.lineTo(x, y + 8);
+    ctx.lineTo(x - 8, y);
+    ctx.closePath();
+    ctx.fillStyle = c.paper;
+    ctx.fill();
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = c.ink;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 2.4, 0, 7);
+    ctx.fillStyle = c.ink;
+    ctx.fill();
+    label(ctx, `Seen ${day.format(seen)}`, x + 13, y, c, { size: 12, weight: 680 });
+  });
 }
 
 /** The whole route faintly, the part already sailed brightly, and the ship as it was at that moment. */
@@ -184,8 +212,8 @@ export function drawShips(ctx, map, W, H, o) {
 
   if (selectedItem && !o.player) {
     const v = selectedItem.v;
-    const segs = o.track?.length ? o.track : (v.track?.length > 1 ? [v.track] : []);
-    if (segs.length) drawTrack(ctx, project, segs, v, [selectedItem.x, selectedItem.y], c);
+    const segs = o.track?.length ? o.track : (!o.past && v.track?.length > 1 ? [v.track] : []);
+    if (segs.length) drawTrack(ctx, project, segs, v, [selectedItem.x, selectedItem.y], c, o.past);
   }
 
   const drawShip = ({ v, x, y, age }, alpha) => {
@@ -286,6 +314,8 @@ export function drawShips(ctx, map, W, H, o) {
       count++;
     }
   }
+
+  if (o.sightings?.length) drawSightings(ctx, project, o.sightings, c);
 
   if (o.scrub) {
     const [x, y] = project(o.scrub.lat, o.scrub.lon);

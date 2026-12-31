@@ -1,0 +1,10 @@
+# Cloudflare Pages reads this at every deploy, and it takes the place of the dashboard's settings.
+name = "shipfinder"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-12-31"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shipfinder-logbook"
+database_id = "a409d066-84ce-4d65-a3a1-c92060a25e91"
+migrations_dir = "logbook/migrations"

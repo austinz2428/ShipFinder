@@ -50,7 +50,7 @@ function scaleBar(map) {
 }
 
 function ChartView({
-  vessels, selected, track, scrub, player, filter, base, dark, active,
+  vessels, selected, track, past, fit, sightings, scrub, player, filter, base, dark, active,
   chartLayers, depthUnit, insets, ports, port, portFocus, onPort, onSelect, onDeselect, onBounds,
 }) {
   const holder = useRef(null);
@@ -66,7 +66,7 @@ function ChartView({
   const lock = useRef({ id: null, start: 0 });
   const raf = useRef(0);
   const p = useRef({});
-  p.current = { vessels, selected, track, scrub, player, filter, base, dark, active, chartLayers, depthUnit, insets, ports, port, onPort, onSelect, onDeselect, onBounds };
+  p.current = { vessels, selected, track, past, sightings, scrub, player, filter, base, dark, active, chartLayers, depthUnit, insets, ports, port, onPort, onSelect, onDeselect, onBounds };
 
   const [hover, setHover] = useState(null);
   const [seamark, setSeamark] = useState(null);
@@ -258,7 +258,7 @@ function ChartView({
     if (gl?.isStyleLoaded?.()) syncChartOptions(gl);
   }, [chartLayers, depthUnit, base, syncChartOptions]);
 
-  useEffect(paint, [paint, vessels, selected, track, scrub, filter, dark, active, ports, port]);
+  useEffect(paint, [paint, vessels, selected, track, past, sightings, scrub, filter, dark, active, ports, port]);
 
   // Playback starts from a view of the whole route and redraws on the player's clock, not the page's
   useEffect(() => {
@@ -292,6 +292,18 @@ function ChartView({
     if (calm()) map.setView(center, zoom, { animate: false });
     else map.flyTo(center, zoom, { duration: 1, easeLinearity: 0.25 });
   }, [selected?.mmsi, selected?._focusTs, active]);
+
+  // A stretch of the past may lie far from where the ship is now, so the chart turns to show it.
+  useEffect(() => {
+    const map = mapRef.current;
+    const points = p.current.track?.flat();
+    if (!map || !fit || !active || !points?.length || p.current.player) return;
+    const { left = 0, top = 0, bottom = 0 } = p.current.insets;
+    const pad = { paddingTopLeft: [left + 48, top + 56], paddingBottomRight: [48, bottom + 48], maxZoom: 13 };
+    map.stop();
+    if (calm()) map.fitBounds(L.latLngBounds(points), { ...pad, animate: false });
+    else map.flyToBounds(L.latLngBounds(points), { ...pad, duration: 0.8, easeLinearity: 0.25 });
+  }, [fit, active]);
 
   useEffect(() => {
     const map = mapRef.current;

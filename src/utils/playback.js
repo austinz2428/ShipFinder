@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 
 export const RATES = [1, 2, 4];
 const PACE = 1800; // At 1x, half an hour passes each second and a full day takes 48 s
+const LONGEST = 60; // Weeks and months go by faster, so none takes more than this many seconds
 const GAP_SECONDS = 0.6; // However long a ship went unheard, playback is past it in this long
 const TURN = 180000; // Course changes are eased over three minutes either side
 const RAD = Math.PI / 180;
@@ -51,6 +52,7 @@ export const canPlay = (points) => (points?.length || 0) > 1 && points[points.le
 
 export function createPlayer(points) {
   const path = prepare(points), start = path[0].ts, end = path[path.length - 1].ts;
+  const pace = Math.max(PACE, (end - start) / 1000 / LONGEST);
   const heard = new Set();
   let snap = { t: start, playing: false, rate: 1 }, frame = 0, before = 0;
 
@@ -86,7 +88,7 @@ export function createPlayer(points) {
     const dt = Math.min(100, now - before);
     before = now;
     const i = indexAt(snap.t), a = path[i], b = path[i + 1];
-    let ahead = dt * PACE * snap.rate;
+    let ahead = dt * pace * snap.rate;
     if (b && a.segIdx !== b.segIdx) ahead = Math.min(b.ts - snap.t, Math.max(ahead, ((b.ts - a.ts) * dt) / (GAP_SECONDS * 1000)));
     const t = Math.min(end, snap.t + ahead);
     if (t < end) frame = requestAnimationFrame(tick);
@@ -118,7 +120,12 @@ export function createPlayer(points) {
 
 const moment = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-export const pastTime = (ts) => moment.format(ts);
+const dated = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** A weekday is enough to place the last few days; anything older needs its date. */
+export const pastTime = (ts) => (Date.now() - ts > 6 * 86400000 ? dated : moment).format(ts);
+/** How far an arrow key moves through a track: ten minutes of a day, in proportion for longer ones. */
+export const stepOf = (span) => Math.max(600000, span / 144);
 /** What a ship was doing at a moment of its track, in words. */
 export const pastSpeed = (at) => (at.gap ? 'No signal' : at.sog === null ? 'Speed not reported' : at.sog < 0.5 ? 'Stopped' : `${at.sog.toFixed(1)} kn`);
 export const playWord = (player, clock) => (!player ? 'Play route' : clock.playing ? 'Pause' : clock.t >= player.end ? 'Play again' : 'Play');

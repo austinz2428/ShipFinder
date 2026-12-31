@@ -59,17 +59,49 @@ jobs:
           path: playwright-report
           retention-days: 7
 
+  # The logbook's server and database, which need a newer Node than the container above has
+  test-logbook:
+    needs: tested
+    if: needs.tested.outputs.already != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.41.2-jammy
+      options: --ipc=host
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Test the logbook in a browser
+        run: npm run test:logbook
+
+      - name: Keep the report of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-logbook
+          path: playwright-report
+          retention-days: 7
+
   update-fleet-and-build:
-    needs: [tested, test]
-    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    needs: [tested, test, test-logbook]
+    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.test-logbook.result == 'success' || needs.test-logbook.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Remember that this commit passed
-        if: needs.test.result == 'success'
+        if: needs.test.result == 'success' && needs.test-logbook.result == 'success'
         run: mkdir -p tests-passed && touch tests-passed/yes
 
       - name: Save the pass
-        if: needs.test.result == 'success'
+        if: needs.test.result == 'success' && needs.test-logbook.result == 'success'
         uses: actions/cache/save@v4
         with:
           path: tests-passed

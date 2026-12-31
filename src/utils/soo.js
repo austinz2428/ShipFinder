@@ -1,7 +1,7 @@
 import { LOCKS } from '../data/locks';
 import { ageMs, dimensionsOf, headingOf, shipKind, speedOf } from './ship';
 import { unitOf } from '../components/viewport/ships/fleet';
-import { fetchVesselTrack24h } from './vesselTracks';
+import { fetchVesselTrack } from './vesselTracks';
 
 // Who is in the Soo Locks, who is coming, and who has been through, worked out from reported positions.
 
@@ -88,7 +88,7 @@ export function lockage(v, now = Date.now()) {
   if (now >= s.ask) {
     s.ask = Infinity;
     const mine = s;
-    fetchVesselTrack24h(v.mmsi).then((t) => {
+    fetchVesselTrack(v.mmsi).then((t) => {
       const past = t && stayOf(t.sogStats.series, c.lock);
       if (!past) return;
       mine.blind = false;
@@ -161,7 +161,7 @@ export async function recentPassages(ships, signal, within = 200) {
     while (jobs.length && !signal.aborted) {
       const v = jobs.shift();
       try {
-        const track = await fetchVesselTrack24h(v.mmsi, signal);
+        const track = await fetchVesselTrack(v.mmsi, signal);
         crossings(track?.sogStats.series || []).forEach((c) => found.push({ v, ...c }));
       } catch { failed += 1; }
     }

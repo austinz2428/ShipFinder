@@ -6,6 +6,11 @@ import PortList from '../port/PortList';
 import PortSheet from '../port/PortSheet';
 import StatusMenu from './StatusMenu';
 import SooBoard from '../soo/SooBoard';
+import AccountMenu from '../logbook/AccountMenu';
+import Gate from '../logbook/Gate';
+import SightingList from '../logbook/SightingList';
+import { HAS_LOGBOOK, useLogbook } from '../../services/logbook';
+import { usePersisted } from '../../hooks';
 import { Segmented, Select } from '../ui/controls';
 import { searchVessels } from '../../utils/vesselSearch';
 import { ageMs, dimensionsOf, speedOf } from '../../utils/ship';
@@ -74,11 +79,13 @@ function useSheetDrag(ref, collapsed, setCollapsed) {
 
 export default function Panel({
   all, inView, lakes, lakesAll, saved, scope, onScope, selected, onSelect, collapsed, onCollapse, mobile,
-  units, dark, feed, filtered, onClearFilters, shipProps, searchRef, traffic, port, center, onPort, portProps, sooProps,
+  units, dark, feed, filtered, onClearFilters, shipProps, searchRef, traffic, port, center, onPort, portProps, sooProps, bookProps,
 }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('length');
   const [active, setActive] = useState(-1);
+  const [page, setPage] = usePersisted('shipfinder_logbook_page', 'ships');
+  const book = useLogbook();
   const sheet = useRef(null);
   const drag = useSheetDrag(sheet, collapsed, onCollapse);
   const deferred = useDeferredValue(query);
@@ -132,6 +139,7 @@ export default function Panel({
   const ports = scope === 'ports', soo = scope === 'soo';
   const portRow = ports && port && !showShip && !searching ? traffic.find((r) => r.port.id === port.id) : null;
   const count = ships.length;
+  const logged = scope === 'saved' && HAS_LOGBOOK && !searching;
   const heading = searching
     ? `${count === 400 ? 'Over 400' : count.toLocaleString()} ${count === 1 ? 'match' : 'matches'}`
     : `${count.toLocaleString()} ${count === 1 ? 'ship' : 'ships'}`;
@@ -179,7 +187,7 @@ export default function Panel({
       <div ref={sheet} className="panel-body surface">
         {mobile && <button type="button" className="grip" aria-label={collapsed ? 'Expand panel' : 'Collapse panel'} aria-expanded={!collapsed} {...drag}><span /></button>}
         {showShip ? (
-          <ShipSheet key={selected.mmsi} vessel={selected} units={units} dark={dark} collapsed={collapsed} onExpand={() => onCollapse(false)} backTo={ports ? port?.name || 'Ports' : soo ? 'Soo Locks' : 'Ships'} {...shipProps} />
+          <ShipSheet key={selected.mmsi} vessel={selected} units={units} dark={dark} collapsed={collapsed} onExpand={() => onCollapse(false)} backTo={ports ? port?.name || 'Ports' : soo ? 'Soo Locks' : scope === 'saved' && HAS_LOGBOOK ? 'Logbook' : 'Ships'} {...shipProps} />
         ) : portRow ? (
           <PortSheet key={port.id} row={portRow} units={units} dark={dark} collapsed={collapsed} onExpand={() => onCollapse(false)} onBack={() => onPort(null)} onPick={onSelect} {...portProps} />
         ) : (
@@ -191,10 +199,23 @@ export default function Panel({
                 fit
                 value={scope}
                 onChange={onScope}
-                options={[{ value: 'view', label: 'On chart' }, { value: 'lakes', label: 'Great Lakes' }, { value: 'ports', label: 'Ports' }, { value: 'soo', label: 'Soo Locks' }, { value: 'saved', label: 'Saved' }]}
+                options={[{ value: 'view', label: 'On chart' }, { value: 'lakes', label: 'Great Lakes' }, { value: 'ports', label: 'Ports' }, { value: 'soo', label: 'Soo Locks' }, { value: 'saved', label: HAS_LOGBOOK ? 'Logbook' : 'Saved' }]}
               />
             )}
             {ports ? <PortList traffic={traffic} query={query} center={center} loading={loading} onPick={pickPort} /> : soo && !searching ? <SooBoard ships={lakesAll} loading={loading} units={units} dark={dark} onPick={pick} {...sooProps} /> : <>
+            {logged && (
+              <div className="book-bar">
+                <Segmented label="What to show from the logbook" value={page} onChange={setPage} options={[{ value: 'ships', label: 'Saved ships' }, { value: 'sightings', label: 'Sightings' }]} />
+                {book.status === 'open' && <AccountMenu book={book} ships={saved.length} onLeave={bookProps.onLeave} />}
+              </div>
+            )}
+            {logged && page === 'sightings' ? (
+              book.status === 'loading' ? <div className="fleet-skeleton" role="status" aria-label="Opening your logbook">{Array.from({ length: 5 }, (_, i) => <div key={i} className="skeleton" />)}</div>
+                : book.status === 'lost' ? <div className="empty"><h3>Your logbook can’t be reached</h3><p>Check your connection. Nothing in it has been lost.</p><button type="button" className="secondary" onClick={bookProps.onLoad}>Try again</button></div>
+                  : book.status === 'closed' ? <div className="empty"><Gate title="Keep a log of the ships you see" saved={bookProps.saved} onEntered={bookProps.onEntered} /></div>
+                    : book.sightings.length ? <SightingList sightings={book.sightings} dark={dark} onOpen={bookProps.onOpenSighting} />
+                      : <div className="empty"><h3>No sightings yet</h3><p>Open a ship you’ve seen and choose “Log a sighting”.</p></div>
+            ) : <>
             <div className="fleet-bar">
               <h2 aria-live="polite">{loading ? 'Finding ships' : heading}</h2>
               {!searching && count > 1 && <Select label="Sort ships" options={SORTS} value={sort} onChange={setSort} />}
@@ -215,6 +236,7 @@ export default function Panel({
                   : <><h3>No ships in this area</h3><p>Zoom out or drag the chart towards a coast.</p></>)}
               </div>
             )}
+            </>}
             </>}
           </div>
         )}

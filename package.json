@@ -7,11 +7,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "playwright test",
+    "logbook": "npm run build && node logbook/serve.mjs",
+    "test:logbook": "playwright test -c playwright.logbook.config.js",
     "start": "python server.py"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.300.0",
     "maplibre-gl": "^6.23.1",

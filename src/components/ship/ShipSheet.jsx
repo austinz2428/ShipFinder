@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bookmark, Box, Check, ChevronUp, Copy, LocateFixed } from 'lucide-react';
 import CompassDial from './CompassDial';
 import HullPlan from './HullPlan';
-import SpeedTrace from './SpeedTrace';
+import Route from './Route';
 import Tides from './Tides';
+import ShipSightings from '../logbook/ShipSightings';
+import { HAS_LOGBOOK } from '../../services/logbook';
 import { getExternalPhotoLinks, lookupVerifiedShipPhoto } from '../../utils/vesselPhotos';
 import { cargoOf } from '../../utils/cargo';
 import { isGreatLakesVessel, isMooredVessel } from '../../utils/vesselFilters';
@@ -41,7 +43,7 @@ function Fact({ name, children }) {
   return children ? <div><dt>{name}</dt><dd>{children}</dd></div> : null;
 }
 
-export default function ShipSheet({ vessel, alert, saved, track, units, dark, collapsed, onBack, onToggleSave, onCenter, onOpen3D, onScrub, player, onPlay, onExpand, backTo = 'Ships' }) {
+export default function ShipSheet({ vessel, alert, saved, track, route, period, onPeriod, onRetry, book, units, dark, collapsed, onBack, onToggleSave, onCenter, onOpen3D, onScrub, player, onPlay, onExpand, backTo = 'Ships' }) {
   const [copied, setCopied] = useState('');
   const [noPhoto, setNoPhoto] = useState(false);
   const title = useRef(null);
@@ -117,6 +119,8 @@ export default function ShipSheet({ vessel, alert, saved, track, units, dark, co
             </div>
           </section>
 
+          {HAS_LOGBOOK && <ShipSightings vessel={vessel} {...book} />}
+
           <section>
             <h2>Voyage</h2>
             {dest ? <p className="destination">{dest}</p> : <p className="quiet">No destination reported.</p>}
@@ -129,10 +133,7 @@ export default function ShipSheet({ vessel, alert, saved, track, units, dark, co
             {cargo && track.status !== 'loading' && <p className="fine">{cargo.basis === 'estimate' && 'Estimated. '}{cargo.why}</p>}
           </section>
 
-          <section>
-            <h2>Last 24 hours</h2>
-            <SpeedTrace state={track} onScrub={onScrub} player={player} onPlay={onPlay} />
-          </section>
+          <Route state={route} period={period} onPeriod={onPeriod} onRetry={onRetry} onScrub={onScrub} player={player} onPlay={onPlay} />
 
           <section>
             <h2>Hull</h2>

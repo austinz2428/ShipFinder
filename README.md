@@ -27,7 +27,9 @@ ShipFinder tracks live ships on the Great Lakes and around the world, and shows 
 ## Key Features
 
 - **Live chart**: Ships worldwide on a nautical chart, colored by type, with search, saved ships and filters for type, speed and flag.
-- **Route playback**: Play any ship's last 24 hours back on the chart, with its speed, its stops and the times it wasn't heard.
+- **Route playback**: Play any ship's route back on the chart, with its speed, its stops and the times it wasn't heard.
+- **Past routes**: Any day, week or month of a ship's past year, drawn on the chart and played back.
+- **Logbook**: Log the ships you see, with where you were and what you noticed. It keeps your saved ships too, and opens on any device with a passkey.
 - **Great Lakes**: Every ship reporting on the lakes and the Seaway, largest first.
 - **Ships in 3D**: Models matched to the type of ship, from thousand-foot lake freighters to Coast Guard cutters, shown where the ship really is.
 - **Ports**: 66 ports built from mapped coastlines, docks and buildings, with the ships that are in them now.
@@ -47,6 +49,9 @@ ShipFinder uses a hybrid architecture designed for reliability and instant loadi
 1. **Frontend (Cloudflare Pages)**: Static React/Vite SPA hosted on Cloudflare Pages, with a copy on GitHub Pages that also serves the ship snapshot.
 2. **Background Ingest (GitHub Actions)**: Collects live Open Waters AIS positions about every 20 minutes to keep static fleet snapshots fresh.
 3. **Live Cloud Relay (Render)**: Python/aiohttp service (`server.py`) that collects positions from Open Waters AIS and broadcasts live WebSocket deltas directly to connected browsers.
+4. **Logbook (Cloudflare Pages Functions and D1)**: `functions/logbook` answers requests under `/logbook`, and a D1 SQL database holds logbooks, saved ships and sightings. Passkeys and backup codes stand in for passwords. The code is in [`logbook/`](logbook).
+
+Past routes go straight from Open Waters AIS to the browser and are never stored: some of the sources behind them don't allow their positions to be passed on.
 
 ---
 
@@ -80,14 +85,23 @@ The relay binds to `http://localhost:8080` (or `PORT` environment variable) and 
 - `GET /api/vessels`: Fleet JSON
 - `GET /ws`: Real-time WebSocket stream
 
-### 3. Run the Tests
+### 3. (Optional) Run the Logbook Locally
+
+```bash
+npm run logbook
+```
+
+This builds the site and serves it at [http://localhost:8788](http://localhost:8788) with its real server code, on a database kept in `.wrangler`. It needs no Cloudflare account.
+
+### 4. Run the Tests
 
 ```bash
 npx playwright install chromium   # once
 npm test
+npm run test:logbook
 ```
 
-The tests build the site and use it in a real browser at desktop and phone sizes. They cover the filters, playback, ports and 3D view, and fail if anything on screen overlaps or the page logs an error. Every outside service is replaced by a stand-in, so they need no network and never touch the live feed. To rerun against the last build, set `SKIP_BUILD=1`.
+The tests build the site and use it in a real browser at desktop and phone sizes. They cover the filters, playback, ports and 3D view, and fail if anything on screen overlaps or the page logs an error. Every outside service is replaced by a stand-in, so they need no network and never touch the live feed. The logbook has its own tests, which run against its real server and an empty local database. To rerun against the last build, set `SKIP_BUILD=1`.
 
 ---
 
@@ -103,6 +117,9 @@ The tests build the site and use it in a real browser at desktop and phone sizes
 
 1. In Cloudflare, create a Pages project from this repository, with `main` as the production branch.
 2. Set the build command to `npm run build` and the output directory to `dist`.
+3. For the logbook, create a D1 database with `npx wrangler d1 create shipfinder-logbook`, put its id in [`wrangler.toml`](wrangler.toml), and create its tables with `npx wrangler d1 migrations apply DB --remote`. Run that last command again whenever a file is added to `logbook/migrations`, before deploying.
+
+The logbook is only on the Cloudflare site. The GitHub Pages copy keeps saved ships in the browser.
 
 Live positions still come from the GitHub Pages copy of `vessels.json`, which is over Cloudflare's 25 MiB file limit. Keep GitHub Pages running.
 
@@ -126,3 +143,4 @@ To deploy on Render:
 - **Mapping**: Leaflet, MapLibre GL, OpenStreetMap, Open Waters Seamap, Esri
 - **Tests**: Playwright
 - **Backend**: Python 3, aiohttp, websockets, Open Waters AIS
+- **Logbook**: Cloudflare Pages Functions, D1 (SQLite), SimpleWebAuthn

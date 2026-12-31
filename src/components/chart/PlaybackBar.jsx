@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Pause, Play, RotateCcw, X } from 'lucide-react';
 import { Segmented } from '../ui/controls';
-import { RATES, pastSpeed, pastTime, playWord, usePlayer } from '../../utils/playback';
+import { RATES, pastSpeed, pastTime, playWord, stepOf, usePlayer } from '../../utils/playback';
 
 const MIN = 60000;
 
@@ -11,8 +11,8 @@ export function PlayIcon({ player, clock, size = 17 }) {
   return <Play size={size} fill="currentColor" strokeWidth={0} aria-hidden="true" />;
 }
 
-/** Transport for a ship's last day, laid over the chart it plays on. */
-export default function PlaybackBar({ player, name, left, onClose }) {
+/** Transport for a ship's past, laid over the chart it plays on. */
+export default function PlaybackBar({ player, name, period, left, onClose }) {
   const clock = usePlayer(player);
   const line = useRef(null);
   const button = useRef(null);
@@ -31,7 +31,8 @@ export default function PlaybackBar({ player, name, left, onClose }) {
     player.seek(player.start + ((e.clientX - r.left) / r.width) * span);
   };
   const onKeyDown = (e) => {
-    const moves = { ArrowLeft: -10 * MIN, ArrowDown: -10 * MIN, ArrowRight: 10 * MIN, ArrowUp: 10 * MIN, PageDown: -60 * MIN, PageUp: 60 * MIN, Home: -span, End: span };
+    const step = stepOf(span);
+    const moves = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step, PageDown: -6 * step, PageUp: 6 * step, Home: -span, End: span };
     if (!(e.key in moves)) return;
     e.preventDefault();
     player.seek(clock.t + moves[e.key]);
@@ -39,7 +40,7 @@ export default function PlaybackBar({ player, name, left, onClose }) {
   const runs = player.runs.map((r) => <i key={r.from} data-kind={r.kind} style={{ left: `${r.from * 100}%`, width: `${(r.to - r.from) * 100}%` }} />);
 
   return (
-    <section className="playback surface" style={{ '--left': `${left}px` }} aria-label={`Last 24 hours of ${name}`}>
+    <section className="playback surface" style={{ '--left': `${left}px` }} aria-label={`${period} of ${name}`}>
       <button ref={button} type="button" className="playback-play" aria-label={playWord(player, clock)} title={playWord(player, clock)} onClick={player.toggle}><PlayIcon player={player} clock={clock} size={18} /></button>
       <p className="playback-now"><b>{pastTime(at.ts)}</b><span data-gap={at.gap || undefined}>{pastSpeed(at)}</span></p>
       <Segmented label="Playback speed" options={RATES.map((r) => ({ value: r, label: `${r}×` }))} value={clock.rate} onChange={player.setRate} />

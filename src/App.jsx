@@ -1,7 +1,9 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { aisClient } from './services/aisClient';
-import { fetchVesselTrack24h } from './utils/vesselTracks';
+import { logbook, useLogbook } from './services/logbook';
+import { fetchVesselTrack } from './utils/vesselTracks';
+import { NOW, dayOf, isDefault, isLatest, nameOf, rangeOf } from './utils/periods';
 import { isGreatLakesVessel } from './utils/vesselFilters';
 import { NO_FILTER, countInto, isFiltering } from './utils/filters';
 import { createPlayer } from './utils/playback';
@@ -28,7 +30,19 @@ const SAULT = PORTS.find((p) => p.id === 'sault');
 const LOCK_VIEW = { lat: 46.5029, lon: -84.3535, dist: 880, azimuth: 1.35, tilt: 0.42 };
 
 const NONE = [];
+const NO_TRACK = { status: 'idle', data: null };
+const LOADING = { status: 'loading', data: null };
 const isEmpty = (list) => list.length === 0;
+
+/** Loads a track into `set`, unless it is no longer wanted by the time it arrives. */
+function follow(mmsi, range, set) {
+  const ctl = new AbortController();
+  set(LOADING);
+  fetchVesselTrack(mmsi, ctl.signal, range)
+    .then((data) => { if (!ctl.signal.aborted) set({ status: data ? 'ready' : 'none', data }); })
+    .catch(() => { if (!ctl.signal.aborted) set({ status: 'error', data: null }); });
+  return () => ctl.abort();
+}
 
 function withFocus(v) {
   return { ...v, _focusTs: Date.now() };
@@ -39,7 +53,10 @@ export default function App() {
   const [alerts, setAlerts] = useState(NONE);
   const [feed, setFeed] = useState({ mode: 'CONNECTING', latency: 0, lastSync: null });
   const [selected, setSelected] = useState(null);
-  const [track, setTrack] = useState({ status: 'idle', data: null });
+  const [track, setTrack] = useState(NO_TRACK);
+  const [past, setPast] = useState(NO_TRACK);
+  const [asked, setAsked] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   const [scrub, setScrub] = useState(null);
   const [player, setPlayer] = useState(null);
   const [bounds, setBounds] = useState(null);
@@ -102,17 +119,33 @@ export default function App() {
   const selectedId = selected?.mmsi;
   useEffect(() => {
     if (!selectedId) {
-      setTrack({ status: 'idle', data: null });
+      setTrack(NO_TRACK);
       return undefined;
     }
-    const ctl = new AbortController();
-    setTrack({ status: 'loading', data: null });
-    fetchVesselTrack24h(selectedId, ctl.signal)
-      .then((data) => { if (!ctl.signal.aborted) setTrack({ status: data ? 'ready' : 'none', data }); })
-      .catch(() => { if (!ctl.signal.aborted) setTrack({ status: 'error', data: null }); });
-    return () => ctl.abort();
-  }, [selectedId]);
+    return follow(selectedId, null, setTrack);
+  }, [selectedId, attempt]);
   const segments = track.data?.segments || null;
+
+  // The part of the ship's past being looked at. It belongs to that ship, so choosing another goes back to the last day.
+  const period = asked && String(asked.mmsi) === String(selectedId) ? asked : NOW;
+  const latest = isDefault(period);
+  useEffect(() => {
+    if (latest || !selectedId) {
+      setPast(NO_TRACK);
+      return undefined;
+    }
+    return follow(selectedId, rangeOf(period), setPast);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, latest, period.span, period.end, attempt]);
+  const route = latest ? track : past.status === 'idle' ? LOADING : past;
+  const changePeriod = (next) => {
+    setPlayer(null);
+    setAsked({ ...next, mmsi: selectedId });
+    // The route is drawn on the chart, so that is where to look at it
+    setView3D(false);
+    setDetails3D(false);
+    if (isDefault(next)) setSelected((v) => withFocus(v));
+  };
 
   // Lists and counts work from a slower sample so rows hold still long enough to be chosen.
   const sampled = useSampled(vessels, 5000, isEmpty);
@@ -185,24 +218,62 @@ export default function App() {
     setView3D(false);
     setDetails3D(false);
     if (mobile) setCollapsed(true);
-    setPlayer(createPlayer(track.data.path));
+    setPlayer(createPlayer(route.data.path));
   };
   useEffect(() => () => player?.pause(), [player]);
   useEffect(() => setPlayer(null), [selectedId]);
   useEffect(() => { if (scene) setPlayer(null); }, [scene]);
 
+  const say = (text) => setToast({ id: Date.now(), text });
+  const dropShip = (mmsi) => setSaved((list) => list.filter((s) => String(s.mmsi) !== String(mmsi)));
+  const keepShip = (ship) => {
+    setSaved((list) => [ship, ...list.filter((s) => String(s.mmsi) !== String(ship.mmsi))]);
+    logbook.saveShip(ship).catch((err) => { dropShip(ship.mmsi); say(err.message); });
+  };
   const isSaved = selected ? saved.some((s) => String(s.mmsi) === String(selected.mmsi)) : false;
   const toggleSave = () => {
     if (!isSaved) {
       const { track: _t, _focusTs: _f, ...snapshot } = selected;
-      setSaved((list) => [snapshot, ...list]);
+      keepShip(snapshot);
       setToast(null);
       return;
     }
-    const before = saved;
-    setSaved((list) => list.filter((s) => String(s.mmsi) !== String(selected.mmsi)));
-    setToast({ id: Date.now(), text: `${selected.name} removed from saved ships`, undo: () => setSaved(before) });
+    const before = saved, ship = before.find((s) => String(s.mmsi) === String(selected.mmsi));
+    dropShip(ship.mmsi);
+    logbook.removeShip(ship.mmsi).catch((err) => { setSaved(before); say(err.message); });
+    setToast({ id: Date.now(), text: `${selected.name} removed from saved ships`, undo: () => keepShip(ship) });
   };
+
+  const book = useLogbook();
+  const loadBook = useCallback(() => { logbook.load().then((ships) => { if (ships) setSaved(ships); }); }, [setSaved]);
+  useEffect(loadBook, [loadBook]);
+  const deleteSighting = (s) => {
+    logbook.removeSighting(s.id)
+      .then(() => setToast({ id: Date.now(), text: `Sighting of ${s.ship.name || s.mmsi} deleted`, undo: () => logbook.putSighting(s).catch((err) => say(err.message)) }))
+      .catch((err) => say(err.message));
+  };
+  /** Opens the ship on the chart with its route on the day it was seen. */
+  const openSighting = async (s) => {
+    let ship = vessels.find((v) => String(v.mmsi) === String(s.mmsi)) || { ...s.ship, last_updated: s.seen / 1000 };
+    if (!Number.isFinite(ship.lat) || !Number.isFinite(ship.lon)) {
+      // Not in the feed, and not placed when it was logged: its track that day is the last chance to find it
+      const day = await fetchVesselTrack(s.mmsi, undefined, rangeOf(dayOf(s.seen))).catch(() => null);
+      const last = day?.path[day.path.length - 1];
+      if (!last) {
+        say(`${s.ship.name || s.mmsi} isn’t in range now, and nobody heard it that day`);
+        return;
+      }
+      ship = { ...ship, lat: last.lat, lon: last.lon };
+    }
+    setView3D(false);
+    setDetails3D(false);
+    setPortView(false);
+    setPlayer(null);
+    setAsked({ ...dayOf(s.seen), mmsi: s.mmsi });
+    setSelected(withFocus(ship));
+    setCollapsed(mobile);
+  };
+  const seen = useMemo(() => book.sightings.filter((s) => String(s.mmsi) === String(selectedId)), [book.sightings, selectedId]);
 
   const onBounds = useCallback((b) => setBounds(b), []);
   // The feed sends updates for the charted area only, except while every port's traffic is being counted.
@@ -252,7 +323,8 @@ export default function App() {
   return (
     <div className="app" data-view={scene ? '3d' : 'chart'}>
       <ChartView
-        vessels={vessels} selected={selected} track={segments} scrub={scrub} player={player} filter={filter}
+        vessels={vessels} selected={selected} track={latest ? segments : route.data?.segments || null} past={!isLatest(period)}
+        fit={!latest && route.status === 'ready' ? `${selectedId} ${period.span} ${period.end}` : null} sightings={seen} scrub={scrub} player={player} filter={filter}
         base={base} dark={dark} active={!scene} chartLayers={chartLayers} depthUnit={depthUnit} insets={insets}
         ports={traffic} port={selected ? null : sooOpen ? SAULT : port} portFocus={portFocus} onPort={pickPort} onSelect={select} onBounds={onBounds}
       />
@@ -293,9 +365,14 @@ export default function App() {
           units={units} dark={dark} feed={status} filtered={isFiltering(filter)} onClearFilters={clearFilters} searchRef={searchRef}
           traffic={traffic} port={port} center={center} onPort={pickPort}
           portProps={{ onOpen3D: () => setPortView(true), onCenter: () => { setPortFocus((n) => n + 1); if (mobile) setCollapsed(true); } }}
+          bookProps={{
+            saved, onEntered: setSaved, onLoad: loadBook, onOpenSighting: openSighting,
+            onLeave: (text) => { setSaved(NONE); say(text); },
+          }}
           sooProps={{ chart: sooChart, onOpen3D: () => setSooChart(false) }}
           shipProps={{
-            alert, saved: isSaved, track, onBack: deselect, onToggleSave: toggleSave, onScrub: setScrub, player, onPlay: play,
+            alert, saved: isSaved, track, route, period, onPeriod: changePeriod, onRetry: () => setAttempt((n) => n + 1),
+            book: { saved, onEntered: setSaved, onDelete: deleteSighting, onShowDay: openSighting }, onBack: deselect, onToggleSave: toggleSave, onScrub: setScrub, player, onPlay: play,
             onCenter: () => { setPlayer(null); setView3D(false); setSelected((v) => withFocus(v)); if (mobile) setCollapsed(true); },
             onOpen3D: () => { setView3D(true); setDetails3D(false); },
           }}
@@ -315,7 +392,7 @@ export default function App() {
             <NightButton dark={dark} onToggle={toggleDark} />
           </div>
           {player
-            ? <PlaybackBar player={player} name={selected.name || selected.mmsi} left={mobile || collapsed ? 0 : 384} onClose={() => setPlayer(null)} />
+            ? <PlaybackBar player={player} name={selected.name || selected.mmsi} period={nameOf(period)} left={mobile || collapsed ? 0 : 384} onClose={() => setPlayer(null)} />
             : <ShipKey counts={counts} filter={filter} onFilter={setFilter} dark={dark} open={mobile || keyOpen} onOpen={setKeyOpen} mobile={mobile} />}
         </>
       )}

@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PlayIcon } from '../chart/PlaybackBar';
-import { canPlay, pastSpeed, playWord, usePlayer } from '../../utils/playback';
+import { canPlay, pastSpeed, pastTime, playWord, stepOf, usePlayer } from '../../utils/playback';
 
 const W = 332;
 const H = 92;
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const dateFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 
-/** Speed over the last day. Scrubbing it moves a marker along the ship's track on the chart, or winds playback to that time. */
-export default function SpeedTrace({ state, onScrub, player, onPlay }) {
+/** Speed over a stretch of the ship's past. Scrubbing it moves a marker along the ship's track on the chart, or winds playback to that time. */
+export default function SpeedTrace({ state, latest, onRetry, onScrub, player, onPlay }) {
   const [at, setAt] = useState(null);
   const svg = useRef(null);
   const clock = usePlayer(player);
@@ -48,8 +48,8 @@ export default function SpeedTrace({ state, onScrub, player, onPlay }) {
   };
 
   if (status === 'loading') return <div className="skeleton" style={{ height: 132 }} role="status" aria-label="Loading track" />;
-  if (status === 'error') return <p className="quiet">The track couldn't be loaded. Choose the ship again to retry.</p>;
-  if (status !== 'ready' || !data) return <p className="quiet">No positions recorded for this ship in the last 24 hours.</p>;
+  if (status === 'error') return <><p className="quiet">The track couldn't be loaded.</p><button type="button" className="secondary trace-play" onClick={onRetry}>Try again</button></>;
+  if (status !== 'ready' || !data) return <p className="quiet">{latest ? 'No positions recorded for this ship in the last 24 hours.' : 'No positions recorded for this ship then.'}</p>;
 
   const top = data.sogStats?.max;
   if (series?.length && top !== null && top < 0.5 && data.distanceNm < 0.5) return <p className="quiet">Hasn't moved.</p>;
@@ -72,7 +72,8 @@ export default function SpeedTrace({ state, onScrub, player, onPlay }) {
   };
   const onKeyDown = (e) => {
     if (player) {
-      const steps = { ArrowLeft: -6e5, ArrowDown: -6e5, ArrowRight: 6e5, ArrowUp: 6e5, PageDown: -36e5, PageUp: 36e5, Home: -m.span, End: m.span };
+      const step = stepOf(m.span);
+      const steps = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step, PageDown: -6 * step, PageUp: 6 * step, Home: -m.span, End: m.span };
       if (!(e.key in steps)) return;
       e.preventDefault();
       player.seek(clock.t + steps[e.key]);
@@ -91,8 +92,8 @@ export default function SpeedTrace({ state, onScrub, player, onPlay }) {
     <div className="trace">
       <p className="trace-readout" data-live={pt ? '' : undefined}>
         {pt
-          ? <><b>{past ? pastSpeed(past) : `${pt.sog.toFixed(1)} kn`}</b> <span>at {dayFmt.format(pt.ts)}</span></>
-          : <><b>{data.distanceNm.toFixed(data.distanceNm < 10 ? 1 : 0)} nm</b> <span>travelled{avg !== null ? `, averaging ${avg.toFixed(1)} kn with a top speed of ${max.toFixed(1)}` : ''}</span></>}
+          ? <><b>{past ? pastSpeed(past) : `${pt.sog.toFixed(1)} kn`}</b> <span>at {pastTime(pt.ts)}</span></>
+          : <><b>{data.distanceNm < 10 ? data.distanceNm.toFixed(1) : Math.round(data.distanceNm).toLocaleString()} nm</b> <span>travelled{avg !== null ? `, averaging ${avg.toFixed(1)} kn with a top speed of ${max.toFixed(1)}` : ''}</span></>}
       </p>
       {m && (
         <>
@@ -104,7 +105,7 @@ export default function SpeedTrace({ state, onScrub, player, onPlay }) {
             aria-valuemin={0}
             aria-valuemax={Math.round(m.span / 60000)}
             aria-valuenow={Math.max(0, Math.round(((pt || last).ts - m.t0) / 60000))}
-            aria-valuetext={`${past ? pastSpeed(past) : `${(pt || last).sog.toFixed(1)} knots`} at ${dayFmt.format((pt || last).ts)}`}
+            aria-valuetext={`${past ? pastSpeed(past) : `${(pt || last).sog.toFixed(1)} knots`} at ${pastTime((pt || last).ts)}`}
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); onPointer(e, true); }}
             onPointerMove={(e) => onPointer(e)}
             onPointerLeave={() => !player && move(null)}
@@ -125,7 +126,7 @@ export default function SpeedTrace({ state, onScrub, player, onPlay }) {
               </span>
             )}
           </div>
-          <div className="trace-axis"><span>{timeFmt.format(series[0].ts)}</span><span>{timeFmt.format(last.ts)}</span></div>
+          <div className="trace-axis">{[series[0], last].map((p) => <span key={p.ts}>{(m.span > 129600000 ? dateFmt : timeFmt).format(p.ts)}</span>)}</div>
           {canPlay(data.path) && <button type="button" className="secondary trace-play" onClick={onPlay}><PlayIcon player={player} clock={clock} size={15} />{playWord(player, clock)}</button>}
         </>
       )}

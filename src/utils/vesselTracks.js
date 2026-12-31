@@ -20,20 +20,35 @@ function parseTimestampMs(raw) {
   return new Date(normalized).getTime();
 }
 
+/** "Open Waters AIS (https://…). AISHub (https://…)" says who heard the ship; the first part is on every line. */
+function creditsOf(attribution) {
+  const seen = new Set();
+  Object.values(attribution || {}).forEach((line) => {
+    const own = String(line).replace(/^Open Waters AIS \([^)]*\)\.?\s*/, '').replace(/\s*\(https?:[^)]*\)/g, '').replace(/\.$/, '').trim();
+    if (own) seen.add(own);
+  });
+  return [...seen];
+}
+
 /**
- * Fetch real 24h simplified voyage track for a vessel from Open Waters AIS.
+ * Fetch a vessel's simplified voyage track from Open Waters AIS: the last 24 hours, or the given range of up to a year.
  * Splits polyline segments at properties.breaks so signal gaps never draw straight lines across land.
+ *
+ * Always asked for by the browser and never kept on our server: some of the sources behind it don't allow
+ * their positions to be passed on.
  */
-export async function fetchVesselTrack24h(mmsi, signal) {
+export async function fetchVesselTrack(mmsi, signal, range = null) {
   if (!mmsi) return null;
-  const key = String(mmsi);
+  const iso = (ts) => new Date(Math.floor(ts / 60000) * 60000).toISOString().replace('.000Z', 'Z');
+  const query = range ? `?from=${iso(range.from)}&to=${iso(range.to)}` : '';
+  const key = `${mmsi}${query}`;
   const now = Date.now();
   const cached = trackCache.get(key);
   if (cached && cached.expiresAt > now) {
     return cached.data;
   }
 
-  const url = `https://ais.openwaters.io/v1/vessels/${encodeURIComponent(key)}/track`;
+  const url = `https://ais.openwaters.io/v1/vessels/${encodeURIComponent(mmsi)}/track${query}`;
   const resp = await fetch(url, { signal });
   if (resp.status === 404 || resp.status === 204) {
     trackCache.set(key, { data: null, expiresAt: now + EMPTY_CACHE_TTL_MS });
@@ -112,7 +127,8 @@ export async function fetchVesselTrack24h(mmsi, signal) {
   const toMs = parseTimestampMs(props.to) || (series[series.length - 1]?.ts ?? NaN);
 
   const result = {
-    mmsi: key,
+    mmsi: String(mmsi),
+    credits: creditsOf(feature.attribution),
     segments,
     path,
     points: coords.length,

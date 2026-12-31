@@ -499,6 +499,81 @@ html.dark .preview:not([data-photo]) > * {
 .soo .ship-row-sub { color: var(--ink-2); font-size: 12.5px; font-weight: 450; }
 .soo-ends { display: flex; justify-content: space-between; margin-top: 8px; color: var(--ink-3); font-size: 12px; }
 
+/* ---------- Logbook ---------- */
+
+:is(.icon-button, .text-button, .primary, .secondary):disabled { opacity: .45; cursor: default; }
+.icon-button:disabled, .text-button:disabled { background: none; }
+:is(.text-button, .secondary).danger { color: var(--danger); }
+
+.field { display: grid; gap: 5px; }
+.field > span { color: var(--ink-2); font-size: 13px; font-weight: 560; }
+.field :is(input, textarea) { width: 100%; min-height: 42px; padding: 0 12px; border-radius: 5px; background: var(--wash); box-shadow: inset 0 0 0 1px transparent; outline: none; font: inherit; font-size: 15px; font-weight: 520; caret-color: var(--accent); user-select: text; transition: box-shadow .14s, background-color .14s; }
+.field textarea { display: block; padding-block: 10px; line-height: 1.4; resize: vertical; }
+.field :is(input, textarea)::placeholder { color: var(--ink-3); opacity: 1; }
+.field :is(input, textarea):focus { background: var(--paper); box-shadow: inset 0 0 0 2px var(--accent); }
+.field [aria-invalid=true] { box-shadow: inset 0 0 0 2px var(--danger); }
+.field input.code { letter-spacing: .02em; text-transform: uppercase; }
+.field input.code::placeholder { letter-spacing: 0; }
+.fault { color: var(--danger); font-size: 13px; font-weight: 560; }
+.fault:empty { display: none; }
+.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.gate { display: grid; gap: 14px; }
+.gate form { display: grid; gap: 12px; }
+.gate h3 { margin: 0; font-size: 17px; font-weight: 690; font-stretch: 106%; line-height: 1.25; }
+.gate-other { display: flex; flex-wrap: wrap; align-items: center; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13px; }
+.gate-other .text-button { color: var(--accent); font-size: 13px; }
+
+.sightings .gate, .sighting-form { margin-bottom: 12px; padding: 14px; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--line); animation: fade .2s; }
+.sighting-form { display: grid; gap: 12px; }
+.sighting-form .danger { margin-left: auto; }
+.places-used { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
+.places-used button { max-width: 100%; padding: 5px 10px; overflow: hidden; border-radius: 15px; box-shadow: inset 0 0 0 1px var(--edge); font-size: 13px; font-weight: 540; text-overflow: ellipsis; white-space: nowrap; }
+.places-used button:hover { background: var(--wash); }
+.sightings li { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.sightings li:first-child { border-top: 0; }
+.sightings li > .sighting-form { grid-column: 1 / -1; margin: 0; }
+.sightings li > svg { margin-top: 2px; fill: none; stroke: var(--ink); stroke-width: 1.8; }
+.sightings li > svg circle { fill: var(--ink); stroke: none; }
+.sightings li > div { min-width: 0; overflow-wrap: anywhere; }
+.sightings li p { color: var(--ink-2); font-size: 13.5px; }
+.sightings li .sighting-note { color: var(--ink); white-space: pre-line; user-select: text; }
+.sightings li > .icon-button { margin: -6px -8px 0 0; }
+.sighting-when { font-weight: 660; text-align: left; }
+.sighting-when:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.sightings .more { margin: 0 0 8px -8px; color: var(--accent); }
+/* A sighting just saved is stamped into the book */
+.sightings [data-fresh] > svg { animation: stamped .5s var(--ease); }
+.sightings [data-fresh] > div { animation: fade .5s; }
+@keyframes stamped { from { opacity: 0; transform: scale(2.6) rotate(-40deg); } 55% { opacity: 1; transform: scale(.86); } }
+
+.route-head { display: flex; align-items: center; margin: -5px -8px 3px 0; }
+.ship-details .route-head h2 { flex: 1; margin: 0; }
+.route > .segmented { margin-bottom: 12px; }
+.route .trace + .fine { margin-top: 10px; }
+
+.book-bar { position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 12px; }
+.book-bar .segmented { flex: 1; }
+.account { position: relative; }
+.account i { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border: 1.5px solid var(--paper); border-radius: 50%; background: var(--caution); }
+.account-panel { width: 300px; }
+.account-panel h2 { overflow-wrap: anywhere; }
+.account-actions { display: grid; gap: 7px; margin-top: 12px; }
+.account-panel .form-actions, .account-panel [role=status]:not(:empty) { margin-top: 10px; }
+.code-box { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; padding: 10px 8px 10px 12px; border-radius: var(--r-in); background: var(--wash); }
+.code-box output { font-size: 16px; font-weight: 680; font-stretch: 88%; white-space: nowrap; user-select: all; }
+.code-box .fine { grid-column: 1 / -1; }
+
+.sighting-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; border-top: 1px solid var(--line); }
+.sighting-list:focus-visible { outline-offset: -3px; }
+.sighting-list .port-group { content-visibility: auto; }
+.sighting-row { display: grid; grid-template-columns: 34px 1fr 22px; align-items: center; gap: 12px; width: 100%; height: 64px; padding: 0 16px; text-align: left; }
+.sighting-row:hover { background: var(--wash); }
+.sighting-row:focus-visible { outline-offset: -3px; }
+.sighting-row .ship-row-sub { color: var(--ink-2); font-size: 12.5px; font-weight: 450; }
+.sighting-day { color: var(--ink-2); font-size: 12px; line-height: 1.15; text-align: center; }
+.sighting-day b { display: block; color: var(--ink); font-size: 23px; font-weight: 660; font-stretch: 88%; line-height: 1; letter-spacing: -.02em; }
+
 /* ---------- 3D ---------- */
 
 
@@ -633,6 +708,9 @@ html:not(.dark) .harbour :is(.fairway-name, .harbour-name) { color: #14252d; tex
   .ship-peek b { color: var(--ink); font-weight: 680; }
   .ship-peek .text-button { display: none; }
   .icon-button { width: 40px; height: 40px; }
+  .field :is(input, textarea) { min-height: 46px; font-size: 16px; }
+  .places-used button { padding: 9px 13px; border-radius: 19px; }
+  .gate-other .text-button { height: 40px; }
   .text-button { height: 40px; }
   .segmented button { height: 36px; }
   .photo img { height: 230px; }
