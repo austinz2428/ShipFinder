@@ -1,0 +1,1 @@
+.fairway-canvas:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}.view-switch{position:absolute;left:50%;width:372px;padding:2px;transform:translate(-50%)}.view-switch .segmented{background:none}.view-switch .segmented-thumb{background:var(--wash);box-shadow:none}@media (max-width: 899px){.view-switch{top:52px;width:min(100%,420px)}}

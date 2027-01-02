@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#fbfcfb" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta name="description" content="Live ships on the Great Lakes and around the world, in 3D." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="ShipFinder" />
+    <meta property="og:description" content="Live ships on the Great Lakes and around the world, in 3D." />
+    <meta property="og:url" content="https://shipfinder.pages.dev/" />
+    <meta property="og:image" content="https://shipfinder.pages.dev/social-preview.jpg" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>ShipFinder</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
+    <script>
+      // Set the palette before first paint so night users never see a white flash.
+      try {
+        var d = localStorage.getItem('shipfinder_dark_mode');
+        if (d === null ? matchMedia('(prefers-color-scheme: dark)').matches : JSON.parse(d)) {
+          document.documentElement.classList.add('dark');
+          document.querySelector('meta[name=theme-color]').content = '#0e1a25';
+        }
+      } catch (e) {}
+    </script>
+    <script type="module" crossorigin src="./assets/index-5898b3f5.js"></script>
+    <link rel="stylesheet" href="./assets/index-f1cb191d.css">
+  </head>
+  <body>
+    <div id="root"></div>
+    
+  </body>
+</html>
